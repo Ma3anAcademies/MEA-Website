@@ -57,7 +57,7 @@ function footerHTML() {
     <div class="cline">${ic('clock')}<span>${SITE.hours}</span></div><div class="cline">${ic('globe')}<span>Online across the UK</span></div>
     <ul><li><a href="#/privacy">Privacy Policy</a></li><li><a href="#/terms">Terms &amp; Conditions</a></li><li><a href="#/cookies">Cookies Policy</a></li><li><a href="#/safeguarding">Safeguarding</a></li></ul></div>
   </div>
-  <div class="bar"><div class="wrap"><span>© ${new Date().getFullYear()} ${SITE.name}. All rights reserved.</span></div></div></footer>`;
+  <div class="bar"><div class="wrap"><span>© ${new Date().getFullYear()} ${SITE.name}${/MEA Tuition/i.test(SITE.name) ? "" : " (MEA Tuition)"}. All rights reserved.</span></div></div></footer>`;
 }
 function shellPublic(out, u, path) {
   return h`<a class="skip" href="#main" data-act="skipMain">Skip to main content</a>${headerHTML(path, u)}<main id="main" tabindex="-1">${out.body}</main>${out.nofooter ? '' : footerHTML()}`;

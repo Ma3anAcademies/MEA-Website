@@ -326,6 +326,14 @@ README.md                    this file
 
 ---
 
+## Showing up on Google
+
+The page title, description and business details (in `public/index.html`) name the site "MEA Tuition" at https://meatuition.org.uk, and `public/sitemap.xml` lists it. After the site is live on that address:
+1. Add the domain in Google Search Console (search.google.com/search-console), verify it with the TXT record Google gives you, submit `https://meatuition.org.uk/sitemap.xml` under Sitemaps, and use "Request indexing" on the homepage.
+2. Create a free Google Business Profile for MEA with the website address.
+3. Link to the site from your social media profiles.
+If the domain ever changes, update it in `index.html`, `robots.txt` and `sitemap.xml`.
+
 ## Before real families use this site
 
 - Replace every placeholder: course fees, times, phone number and email.
