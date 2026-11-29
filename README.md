@@ -374,4 +374,4 @@ A child's first lesson with each teacher is free and needs no payment up front. 
 
 ## Deleting accounts
 
-Admin → Parents & Children: delete a parent account (removes their children, class places, one-to-one requests, messages and unpaid invoices; paid invoices are kept as records) or remove a single child. Teachers are removed from Admin → Teachers (their classes are kept, unassigned).
+Admin → Parents & Children → a child's profile: "Remove from course" on any course withdraws an active place (or declines a request not yet approved). Admin → Parents & Children: delete a parent account (removes their children, class places, one-to-one requests, messages and unpaid invoices; paid invoices are kept as records) or remove a single child. Teachers are removed from Admin → Teachers (their classes are kept, unassigned).

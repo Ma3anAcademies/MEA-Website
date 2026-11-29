@@ -128,6 +128,15 @@ Actions.aeSet = async t => {
   else toast('Enrolment updated: ' + newStatus);
   render({ keepScroll: true });
 };
+/* Remove a child from one course, from their profile in Parents & Children. An active
+   place (or one awaiting payment) is withdrawn; a request not yet approved is declined. */
+Actions.childUnenrol = t => {
+  const e = S.enrolments.find(x => x.id === t.dataset.id); if (!e) return;
+  const k = childById(e.childId), co = clsCourse(classById(e.classId)), s = ['Active', 'Awaiting Payment'].includes(e.status) ? 'Withdrawn' : 'Declined';
+  openModal({ title: 'Remove from course', body: h`<p>Remove <strong>${k.first} ${k.last}</strong> from <strong>${co.title}</strong>? ${s === 'Withdrawn' ? 'Their place is freed up and they won’t be billed for this course from the next invoice run.' : 'Their request will be declined.'} Any invoice already sent isn’t changed.</p>`,
+    foot: h`<button class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-danger" data-act="childUnenrolGo" data-id="${e.id}" data-s="${s}">Remove from course</button>` });
+};
+Actions.childUnenrolGo = async t => { closeModal(); await Actions.aeSet(t); };
 Actions.aeMove = t => {
   const e = S.enrolments.find(x => x.id === t.dataset.id), co = clsCourse(classById(e.classId)), opts = S.classes.filter(c => clsCourse(c).level === co.level && clsCourse(c).sys === co.sys && c.id !== e.classId);
   openModal({ title: 'Move to another class', body: h`<p>Choose a class at the same level.</p><div class="field"><label for="mv">New class</label><select class="sel" id="mv">${opts.map(c => h`<option value="${c.id}">${clsCourse(c).title} · ${schedText(c).short}</option>`)}</select></div>`, foot: h`<button class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" data-act="aeMoveGo" data-id="${e.id}">Move</button>` });
@@ -426,7 +435,7 @@ R('/admin/families/child/:id', (p, q, u) => {
   return adminPage(`${k.first} ${k.last}`, 'users', `${k.stage} · ${SYS[k.sys].short}`, h`${FAM_BACK}
   ${k.live ? h`<div class="row" style="justify-content:flex-end;margin-bottom:12px"><button class="btn btn-danger btn-sm" data-act="famDel" data-kind="child" data-id="${k.id}">Remove child</button></div>` : ''}
   <section class="panel" style="margin-bottom:18px"><h2>Details</h2><dl class="kv"><dt>Parent</dt><dd><a href="#/admin/families/parent/${k.parentId}">${pname(k.parentId)}</a></dd><dt>Education system</dt><dd>${SYS[k.sys].short}</dd><dt>School year</dt><dd>${k.stage} (${levelName(levelOfStage(k.sys, k.stage))})</dd>${k.dob ? h`<dt>Date of birth</dt><dd>${fmtDate(k.dob, 'dmy')}</dd>` : ''}${k.school ? h`<dt>School</dt><dd>${k.school}</dd>` : ''}${k.notes ? h`<dt>Notes</dt><dd>${k.notes}</dd>` : ''}<dt>Active courses</dt><dd>${courseCount(k)}</dd></dl></section>
-  <section class="panel" style="margin-bottom:18px"><h2>Courses (${en.length})</h2>${tableHTML(['Course', 'Class time', 'Billing', 'Fee', 'Status', 'Requested'], en.map(e => { const cl = classById(e.classId), co = clsCourse(cl); return h`<tr>${td('Course', h`<strong>${co.title}</strong>`)}${td('Class time', schedText(cl).short)}${td('Billing', e.billingPeriod === 'term' ? 'Termly' : e.billingPeriod === 'custom' ? 'Custom' : 'Monthly')}${td('Fee', money(classFee(cl)) + ' / lesson')}${td('Status', statusChip(e.status))}${td('Requested', fmtDate(e.created, 'dm'))}</tr>`; }), { plain: true, empty: 'Not enrolled on any course yet.' })}</section>
+  <section class="panel" style="margin-bottom:18px"><h2>Courses (${en.length})</h2>${tableHTML(['Course', 'Class time', 'Billing', 'Fee', 'Status', 'Requested', ''], en.map(e => { const cl = classById(e.classId), co = clsCourse(cl), canRemove = ['Active', 'Awaiting Payment', 'Pending Confirmation', 'Waitlisted'].includes(e.status) && canAdmin('enrolments'); return h`<tr>${td('Course', h`<strong>${co.title}</strong>`)}${td('Class time', schedText(cl).short)}${td('Billing', e.billingPeriod === 'term' ? 'Termly' : e.billingPeriod === 'custom' ? 'Custom' : 'Monthly')}${td('Fee', money(classFee(cl)) + ' / lesson')}${td('Status', statusChip(e.status))}${td('Requested', fmtDate(e.created, 'dm'))}${td('', canRemove ? h`<button class="btn btn-danger btn-sm" data-act="childUnenrol" data-id="${e.id}">Remove from course</button>` : '', 'act')}</tr>`; }), { plain: true, empty: 'Not enrolled on any course yet.' })}</section>
   ${o2.length ? h`<section class="panel"><h2>One-to-one requests</h2><div class="list">${o2.map(r => h`<div class="li"><div class="grow"><div class="t">${subj(r.subject).name}</div><div class="s">${o2oSummary(r.slots)}${r.note ? ' · ' + r.note : ''}</div></div>${chip(r.status, r.status === 'Arranged' ? 'chip-green' : 'chip-yellow')}</div>`)}</div></section>` : ''}`);
 }, AR);
 /* Deleting a parent removes their account, children, class places, one-to-one requests,
