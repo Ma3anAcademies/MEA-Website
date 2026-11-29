@@ -99,3 +99,24 @@ export function readToken(req) {
   const hit = raw.split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`));
   return hit ? verifyToken(hit.slice(COOKIE.length + 1)) : null;
 }
+
+// ---------------------------------------------------------------------------
+// Moderators: extra admin-portal logins created by the main admin, each limited
+// to the areas the admin ticks. They sign in as role "admin" (so they share the
+// MEA support inbox), with `mod` (their id) and `perms` in the session token.
+// The main admin (env-var login) has no `mod` and can do everything.
+// ---------------------------------------------------------------------------
+export const ADMIN_PERMS = ["enrolments", "classes", "courses", "teachers", "wages", "families", "invoices", "resources", "announcements", "content", "support", "reports", "setup"];
+export const getModeratorRecord = (id) => getNamedStore("auth").get(`mod:${id}`, { type: "json" }).catch(() => null);
+
+/** True when the token belongs to the main admin, or to a moderator who still exists
+    (not removed / signed out by a password reset) and has been given `perm`. */
+export async function adminCan(payload, perm) {
+  if (!payload || payload.role !== "admin") return false;
+  if (!payload.mod) return true;
+  const m = await getModeratorRecord(payload.mod);
+  if (!m || m.epoch !== payload.epoch) return false;
+  return !perm || (Array.isArray(m.perms) && m.perms.includes(perm));
+}
+/** The main admin only (not moderators) — e.g. for managing moderator accounts. */
+export const isOwnerAdmin = (payload) => !!payload && payload.role === "admin" && !payload.mod;

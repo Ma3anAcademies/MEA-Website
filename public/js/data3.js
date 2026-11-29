@@ -14,7 +14,12 @@ const classById = id => S.classes.find(c => c.id === id);
 const childById = id => S.children.find(c => c.id === id);
 const userById = id => S.users.find(u => u.id === id);
 const clsCourse = cl => courseById(cl.courseId);
-const teacherOf = cl => userById(cl.teacherId);
+/* Every class has a teacher object to show, even when none is assigned yet (or the
+   assigned account was removed), so pages never break on a missing teacher. */
+const NO_TEACHER = { id: '', name: 'Teacher to be confirmed', publish: false, qual: '', subjects: '', levels: '', missing: true };
+const teacherOf = cl => (cl && cl.teacherId && userById(cl.teacherId)) || NO_TEACHER;
+const teacherLine = cl => h`<div class="small tline">${ic('graduation-cap')}<span>${teacherName(cl)}</span></div>`;
+const teacherName = cl => teacherOf(cl).missing ? 'Teacher to be confirmed' : teacherOf(cl).name;
 const levelName = id => (levelInfo(id) || {}).name || id;
 const grpOf = subjectId => (subj(subjectId) || { grp: 'blue' }).grp;
 const childrenOf = pid => S.children.filter(c => c.parentId === pid);
@@ -39,19 +44,38 @@ function levelPrice(levelId, type) {
   return type === 'one2one' ? Math.round(g * 2) : g;
 }
 const classFee = cl => cl.feeOverride != null && cl.feeOverride !== '' ? +cl.feeOverride : levelPrice(clsCourse(cl).level, 'group');
-/* One-to-one availability grid: every day except Saturday, hourly slots 5pm-10pm.
-   A slot key is "<day of week>-<start hour>", e.g. "1-17" = Monday 5-6pm. */
-const O2O_DAYS = [1, 2, 3, 4, 5, 0], O2O_HOURS = [17, 18, 19, 20, 21];
-const o2oHourLabel = h => `${h - 12}–${h - 11}pm`;
+/* One-to-one availability: admin chooses which weekly slots families can tick (any day,
+   any hour — Admin → Classes → One-to-one times). A slot key is "<day of week>-<start
+   hour>", e.g. "1-17" = Monday from 5pm; each lesson lasts SITE.lessonLength.o2o minutes. */
+const O2O_DAYS_ALL = [1, 2, 3, 4, 5, 6, 0], O2O_HOURS_ALL = Array.from({ length: 24 }, (_, i) => i);
+const o2oOffered = () => new Set(SITE.o2oSlots || []);
+const O2O_DAYS_OFFERED = () => O2O_DAYS_ALL.filter(d => (SITE.o2oSlots || []).some(k => k.startsWith(d + '-')));
+const O2O_HOURS_OFFERED = () => O2O_HOURS_ALL.filter(h => (SITE.o2oSlots || []).some(k => k.endsWith('-' + h)));
+const hhmm = m => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+const o2oLen = () => +((SITE.lessonLength || {}).o2o) || 60;
+const o2oHourLabel = h => fmtRange(hhmm(h * 60), hhmm(h * 60 + o2oLen()));
 function o2oSummary(slots) {
-  return O2O_DAYS.map(d => {
-    const hrs = O2O_HOURS.filter(h => (slots || []).includes(d + '-' + h)); if (!hrs.length) return '';
-    const runs = []; hrs.forEach(h => { const l = runs[runs.length - 1]; if (l && l[1] === h) l[1] = h + 1; else runs.push([h, h + 1]); });
-    return DS[d] + ' ' + runs.map(([a, b]) => `${a - 12}–${b - 12}pm`).join(', ');
+  return O2O_DAYS_ALL.map(d => {
+    const hrs = O2O_HOURS_ALL.filter(h => (slots || []).includes(d + '-' + h)); if (!hrs.length) return '';
+    return DS[d] + ' ' + hrs.map(h => fmtTime(hhmm(h * 60))).join(', ');
   }).filter(Boolean).join(' · ');
 }
+/* A one-to-one lesson is a private class made by "Arrange lesson" (kind "o2o"), or an
+   older one recognised by its hidden "One-to-one …" course. */
+const isO2OClass = cl => cl.kind === 'o2o' || (() => { const co = clsCourse(cl); return !!(co && !co.active && /^One-to-one/.test(co.title || '')); })();
+const classMinutes = cl => (cl.days || []).reduce((a, x) => a + Math.max(0, toMin(x.end) - toMin(x.start)), 0) / Math.max(1, (cl.days || []).length);
+const activeCount = cl => S.enrolments.filter(e => e.classId === cl.id && e.status === 'Active').length;
+/* A group class is only shown to its teacher once at least SITE.minStudents students
+   are enrolled (one-to-one lessons always show). */
+const teacherCanSee = cl => isO2OClass(cl) || activeCount(cl) >= (+SITE.minStudents || 1);
+/* First lesson free: a child's first lesson with each teacher costs nothing. Mirrors the
+   server rule (netlify/functions/_lib/freelesson.mjs) so families see it before enrolling. */
+const teacherKey = cl => !teacherOf(cl).missing ? 't:' + cl.teacherId : 'c:' + cl.id;   // no teacher yet: the class counts as "the teacher"
+const freeLessonLikely = (childId, cl) => !!cl && !!childId && !S.enrolments.some(e => e.childId === childId && e.classId !== cl.id && ['Active', 'Completed', 'Awaiting Payment'].includes(e.status) && classById(e.classId) && teacherKey(classById(e.classId)) === teacherKey(cl));
+/* A billing total with the free first lesson taken off: { ...t, free, rest, restTotal }. */
+const withFreeLesson = (t, free) => free && t.lessons >= 1 ? { ...t, free: true, rest: t.lessons - 1, restTotal: Math.round(t.feePerLesson * (t.lessons - 1) * 100) / 100 } : { ...t, free: false, rest: t.lessons, restTotal: t.total };
 const lessonsInTerm = cl => { const from = todayISO() > S.term.start ? todayISO() : S.term.start; return classSessions(cl, from, S.term.end).length; };
-const lessonsInMonth = (cl, fromISO) => { const from = fromISO || todayISO(); return classSessions(cl, from, endOfMonthISO(from)).length; };
+const lessonsInMonth = (cl, fromISO) => { const from = fromISO || todayISO(); return classSessions(cl, from, periodMonth(from, SITE.billingMonthStart).end).length; };
 function periodLessons(cl, period) { return period === 'term' ? lessonsInTerm(cl) : lessonsInMonth(cl); }
 function periodTotal(cl, period) {
   const feePerLesson = classFee(cl), lessons = periodLessons(cl, period);
@@ -90,10 +114,16 @@ function avail(cl) {
   if (l <= 2) return { k: 'limited', label: 'Limited places', cls: 'chip-yellow', icon: 'alert-triangle' };
   return { k: 'open', label: 'Places available', cls: 'chip-green', icon: 'check-circle' };
 }
-function classSessions(cl, from, to) {
+/* No lesson on a cancelled date or a holiday (admin sets both); for one child, also none
+   while their place is paused or after their leaving date. Same rule as billing and pay. */
+const isHoliday = d => (SITE.holidays || []).some(x => d >= x.from && d <= (x.to || x.from));
+const lessonCancelled = (cl, d) => (cl.cancelled || []).some(c => c.date === d);
+const enrolSkips = (e, d) => !!e && ((e.leaveOn && d > e.leaveOn) || (e.pause && d >= e.pause.from && d <= e.pause.until));
+function classSessions(cl, from, to, opts = {}) {
   const out = [];
   for (let d = from; d <= to; d = isoAdd(d, 1)) {
     if (d < cl.startDate || d > cl.endDate) continue;
+    if (!opts.withCancelled && (lessonCancelled(cl, d) || isHoliday(d))) continue;
     const dw = dowOf(d);
     cl.days.forEach(x => { if (x.d === dw) out.push({ id: `${cl.id}@${d}@${x.start}`, classId: cl.id, date: d, start: x.start, end: x.end }); });
   }
@@ -116,7 +146,14 @@ function schedText(cl) {
   });
   return { days: groups.map(g => g.d.map(d => DAYS[d] + 's').join(' & ')).join('; '), time: groups.map(g => fmtRange(g.s, g.e)).join('; '), short: groups.map(g => g.d.map(d => DS[d]).join(' & ') + ' ' + fmtRange(g.s, g.e)).join('; ') };
 }
+/* The success stories bundled with the site are samples, so they're hidden unless admin
+   switches them on (Admin → Content). Testimonials are only the real ones admin adds. */
+const shownStories = () => S.storiesShown ? (S.stories || []).filter(x => x.pub) : [];
+const shownTestimonials = () => (S.testimonials || []).filter(x => x.pub);
 const startsLater = cl => cl.startDate > todayISO();
+/* "Starts 3 Dec", or the term name — or, for classes made without a term name (e.g.
+   one-to-one lessons), when they run until. Never blank. */
+const classWhen = cl => startsLater(cl) ? 'Starts ' + fmtDate(cl.startDate) : (cl.term || (cl.endDate ? 'Runs until ' + fmtDate(cl.endDate, 'dmy') : 'Running now'));
 
 /* class search used by public Course Finder, Timetables & the parent portal.
    The free-text search matches every word in the query independently and in
@@ -170,9 +207,11 @@ function hwStatus(hw, childId) {
 const myNotifs = pid => S.notifications.filter(n => n.parentId === pid).sort((a, b) => b.date.localeCompare(a.date));
 const unreadNotifs = pid => myNotifs(pid).filter(n => !n.read).length;
 const lastAt = t => (t.messages && t.messages.length ? t.messages[t.messages.length - 1].at : '') || '';
-const myThreads = u => S.threads.filter(t => u.role === 'parent' ? t.parentId === u.id : t.staffId === u.id || (u.role === 'admin' && userById(t.staffId).role === 'admin')).sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
-const unreadThreads = u => myThreads(u).filter(t => u.role === 'parent' ? t.unreadParent : t.unreadStaff).length;
-function addNotif(parentId, type, childId, text, route) { S.notifications.push({ id: uid('nt'), parentId, type, childId, text, route, date: todayISO(), read: false }); }
+const myThreads = u => S.threads.filter(t => u.role === 'parent' ? t.parentId === u.id : t.staffId === u.id || (u.role === 'teacher' && t.parentId === u.id) || (u.role === 'admin' && (t.staffId === 'admin' || (userById(t.staffId) || {}).role === 'admin'))).sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
+const unreadThreads = u => myThreads(u).filter(t => t.parentId === u.id ? t.unreadParent : t.unreadStaff).length;
+/* With the live backend, notifications are created on the server when things happen (so
+   families see them on any device); this local version is only for an offline preview. */
+function addNotif(parentId, type, childId, text, route) { if (LIVE_BACKEND) return; S.notifications.push({ id: uid('nt'), parentId, type, childId, text, route, date: todayISO(), read: false }); }
 const familyDiscount = pid => SITE.siblingDiscount && childrenOf(pid).filter(c => enrolsOf(c.id, ['Active']).length).length >= 2 ? SITE.siblingDiscount : 0;
 function invoiceTotals(inv) { const sub = inv.lines.reduce((a, l) => a + l.amt, 0), disc = inv.discountPct ? Math.round(sub * inv.discountPct) / 100 : 0; return { sub, disc, total: sub - disc }; }
 const ENQ_TOPICS = { 'Course & registration': 'Admissions team', 'Fees / payment': 'Accounts team', 'Technical / account access': 'Technical support', 'Timetable / class changes': 'Timetable team', 'General enquiry': 'Support team' };

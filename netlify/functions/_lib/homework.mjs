@@ -1,13 +1,11 @@
 import crypto from "node:crypto";
-import { getNamedStore } from "./store.mjs";
+import { getNamedStore, listJSON } from "./store.mjs";
 
 const hwStore = () => getNamedStore("homework");
 const subStore = () => getNamedStore("submissions");
 
 export async function listHomeworkForClass(classId) {
-  const { blobs } = await hwStore().list({ prefix: `h:${classId}:` });
-  const out = [];
-  for (const b of blobs) { const v = await hwStore().get(b.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+  const out = await listJSON(hwStore(), `h:${classId}:`);
   return out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 export async function getHomework(classId, id) { return hwStore().get(`h:${classId}:${id}`, { type: "json" }).catch(() => null); }
@@ -24,20 +22,12 @@ export async function createHomework(classId, { title, description, dueDate }) {
 const subKey = (homeworkId, childId) => `s:${homeworkId}:${childId}`;
 
 export async function listSubmissionsForHomework(homeworkId) {
-  const { blobs } = await subStore().list({ prefix: `s:${homeworkId}:` });
-  const out = [];
-  for (const b of blobs) { const v = await subStore().get(b.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+  const out = await listJSON(subStore(), `s:${homeworkId}:`);
   return out;
 }
 /** All submissions for a set of homework ids (used to build a parent's own view). */
 export async function listSubmissionsForChild(childId) {
-  const { blobs } = await subStore().list({ prefix: "s:" });
-  const out = [];
-  for (const b of blobs) {
-    if (!b.key.endsWith(`:${childId}`)) continue;
-    const v = await subStore().get(b.key, { type: "json" }).catch(() => null);
-    if (v) out.push(v);
-  }
+  const out = await listJSON(subStore(), "s:", (k) => k.endsWith(`:${childId}`));
   return out;
 }
 

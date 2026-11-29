@@ -48,13 +48,48 @@ export async function sendPasswordResetEmail(to, name, link) {
   });
 }
 
-export async function sendNewMessageEmail(to, name, fromName, link) {
+const escHtml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/** "You have a new message" — includes the message itself, and the button opens that
+    conversation directly (after signing in, if they aren't already). */
+export async function sendNewMessageEmail(to, name, fromName, link, { subject, text } = {}) {
+  const body = String(text || "").slice(0, 3000);
   return send({
-    to, subject: "You have a new message on MEA",
+    to, subject: `New message from ${fromName}${subject ? ": " + subject : ""}`.slice(0, 150),
     html: wrap("New message", `
-      <p>Hi ${name},</p>
-      <p>You have a new message from <strong>${fromName}</strong> in My MEA.</p>
-      <p style="margin:24px 0"><a href="${link}" style="background:#0672AB;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">Read the message</a></p>
-      <p style="color:#5A6E85;font-size:13px">For privacy, the message itself is only shown after you sign in. You can turn these emails off in Settings &gt; Notifications.</p>`),
+      <p>Hi ${escHtml(name)},</p>
+      <p>You have a new message from <strong>${escHtml(fromName)}</strong>${subject ? ` about <strong>${escHtml(subject)}</strong>` : ""}:</p>
+      ${body ? `<div style="border-left:4px solid #0672AB;background:#F3F7FB;padding:12px 16px;margin:16px 0;white-space:pre-wrap;color:#1B2B3A">${escHtml(body)}</div>` : ""}
+      <p style="margin:24px 0"><a href="${link}" style="background:#0672AB;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">Open in Messages</a></p>
+      <p style="color:#5A6E85;font-size:13px">Please reply in My MEA rather than to this email. You can turn these emails off in Settings &gt; Notifications.</p>`),
+  });
+}
+
+/** A general-purpose notice: a heading, a few short paragraphs (plain text, escaped) and
+    an optional button. Used for enrolment decisions, invoices, reminders, cancellations
+    and admin alerts, so they all look the same. */
+export async function sendNotice({ to, name, subject, heading, paragraphs = [], button }) {
+  if (!to) return { skipped: true };
+  return send({
+    to, subject: String(subject).slice(0, 150),
+    html: wrap(escHtml(heading || subject), `
+      ${name ? `<p>Hi ${escHtml(name)},</p>` : ""}
+      ${paragraphs.filter(Boolean).map((p) => `<p style="white-space:pre-wrap">${escHtml(p)}</p>`).join("")}
+      ${button && button.link ? `<p style="margin:24px 0"><a href="${escHtml(button.link)}" style="background:#0672AB;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">${escHtml(button.label)}</a></p>` : ""}`),
+  });
+}
+
+/** Invite for an account MEA created for a family: one button to choose a password,
+    which also confirms the email address. */
+export async function sendAccountInviteEmail(to, name, link, children = []) {
+  const kids = children.length ? `<p>We've already added ${escHtml(children.join(", "))} to your account.</p>` : "";
+  return send({
+    to, subject: "Your MEA parent account is ready",
+    html: wrap("Welcome to MEA", `
+      <p>Hi ${escHtml(name)},</p>
+      <p>We've set up your MEA parent account for <strong>${escHtml(to)}</strong>. Press the button below, choose a password, and you're in. That's all you need to do.</p>
+      ${kids}
+      <p style="margin:24px 0"><a href="${link}" style="background:#D1174D;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">Set up my account</a></p>
+      <p style="color:#5A6E85;font-size:13px">This link works for 14 days. After that, use "Forgot password?" on the sign-in page with this email address. If you weren't expecting this, you can ignore it.</p>`),
   });
 }

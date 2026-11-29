@@ -2,6 +2,8 @@ import { readToken } from "./_lib/auth.mjs";
 import { getClass } from "./_lib/classes.mjs";
 import { listAssessmentsForChild, addAssessment } from "./_lib/assessments.mjs";
 import { listChildren } from "./_lib/children.mjs";
+import { listAllChildren } from "./_lib/children.mjs";
+import { notifyParent } from "./_lib/notifications.mjs";
 import { json, err } from "./_lib/http.mjs";
 
 export default async (req) => {
@@ -32,6 +34,8 @@ export default async (req) => {
     }
     const { assessment, error } = await addAssessment(body.childId, body);
     if (error) return err(400, error);
+    const child = (await listAllChildren()).find((c) => c.id === body.childId);
+    if (child) await notifyParent(child.parentId, { type: "Homework", childId: child.id, text: `New assessment recorded for ${child.first}: ${assessment.title}${assessment.maxScore ? ` (${Math.round(assessment.score * 100 / assessment.maxScore)}%)` : ""}.`, route: "/my-mea/progress/" + child.id });
     return json({ assessment });
   }
   return err(405, "Method not allowed.");

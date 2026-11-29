@@ -1,13 +1,11 @@
 import crypto from "node:crypto";
-import { getNamedStore } from "./store.mjs";
+import { getNamedStore, listJSON } from "./store.mjs";
 
 const store = () => getNamedStore("courses");
 const slugify = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 export async function listCourses() {
-  const { blobs } = await store().list({ prefix: "c:" });
-  const out = [];
-  for (const b of blobs) { const v = await store().get(b.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+  const out = await listJSON(store(), "c:");
   return out;
 }
 export async function getCourse(id) { return store().get(`c:${id}`, { type: "json" }).catch(() => null); }

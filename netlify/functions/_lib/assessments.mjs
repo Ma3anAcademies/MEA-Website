@@ -1,12 +1,10 @@
 import crypto from "node:crypto";
-import { getNamedStore } from "./store.mjs";
+import { getNamedStore, listJSON } from "./store.mjs";
 
 const store = () => getNamedStore("assessments");
 
 export async function listAssessmentsForChild(childId) {
-  const { blobs } = await store().list({ prefix: `as:${childId}:` });
-  const out = [];
-  for (const b of blobs) { const v = await store().get(b.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+  const out = await listJSON(store(), `as:${childId}:`);
   return out.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
 }
 export async function addAssessment(childId, { classId, title, date, score, maxScore, comment }) {

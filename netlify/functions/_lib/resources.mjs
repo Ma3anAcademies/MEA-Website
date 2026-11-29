@@ -1,12 +1,10 @@
 import crypto from "node:crypto";
-import { getNamedStore } from "./store.mjs";
+import { getNamedStore, listJSON } from "./store.mjs";
 
 const store = () => getNamedStore("resources");
 
 export async function listResourcesForClass(classId) {
-  const { blobs } = await store().list({ prefix: `r:${classId}:` });
-  const out = [];
-  for (const b of blobs) { const v = await store().get(b.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+  const out = await listJSON(store(), `r:${classId}:`);
   return out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 

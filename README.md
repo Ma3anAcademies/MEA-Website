@@ -326,16 +326,25 @@ README.md                    this file
 
 ---
 
+## Showing up on Google
+
+The page title, description and business details (in `public/index.html`) name the site "MEA Tuition" at https://meatuition.org.uk, and `public/sitemap.xml` lists it. After the site is live on that address:
+1. Add the domain in Google Search Console (search.google.com/search-console), verify it with the TXT record Google gives you, submit `https://meatuition.org.uk/sitemap.xml` under Sitemaps, and use "Request indexing" on the homepage.
+2. Create a free Google Business Profile for MEA with the website address.
+3. Link to the site from your social media profiles.
+If the domain ever changes, update it in `index.html`, `robots.txt` and `sitemap.xml`.
+
 ## Before real families use this site
 
-- Replace every placeholder: course fees, times, teacher names, phone
-  number, email, testimonials and success stories are all sample content
-  from the original design mockups (once you edit them in Admin, real
-  edits save for real).
+- Replace every placeholder: course fees, times, phone number and email.
+  The sample testimonials are hidden; add real ones in Admin → Content.
+  Sample success stories stay hidden until you switch them on there.
+  Admin → Courses warns about any level with no price set.
 - Connect real email (Part 2) and send from your own verified domain,
   rather than Resend's shared test address.
 - Have the Privacy Policy, Terms, Cookies and Safeguarding pages reviewed
-  by a legal or data-protection adviser — the current text is a draft.
+  by a legal or data-protection adviser. Edit them in Admin → Content →
+  Legal pages; each shows a "draft" banner until you tick "Final".
 - Turn off "Show the preview build note" in Admin → Setup & Integrations
   once the content above is replaced.
 - Decide on payments (see "What's real" above) before relying on this for
@@ -350,6 +359,70 @@ A floating "Help" chat on the public site and parent portal (hidden for admin/te
 
 ## Message notification emails
 
-When someone receives a new message in My MEA (parent, teacher or admin), they get a short email saying so (it never contains the message text; they sign in to read it). It needs the Resend setup above. Rules: at most one email per conversation per 10 minutes, and parents/teachers can switch it off in Settings > Notifications > Messages.
+When someone receives a new message in My MEA (parent, teacher or admin), they get an email showing who it's from and the message itself, with an "Open in Messages" button that opens that exact conversation (via sign-in first if they're signed out). It needs the Resend setup above. Parents and teachers can switch it off in Settings > Notifications > Messages.
 
-For the admin to get these, add a Netlify environment variable `ADMIN_NOTIFY_EMAIL` (the address MEA staff read, e.g. `info@meatuition.org.uk`).
+For the admin to get these, add a Netlify environment variable `ADMIN_NOTIFY_EMAIL` (the address MEA staff read, e.g. `info@meatuition.org.uk`). Moderators with the "Support queue & parent messages" permission also get them, at their own login email. Optional: `SITE_URL` (e.g. `https://meatuition.org.uk`) fixes the address used in email links.
+
+## Moderators (Admin → Moderators)
+
+The main admin login (`ADMIN_USERNAME` / `ADMIN_PASSWORD`) can create moderator accounts for staff: each has its own email and password and only the admin areas you tick (enrolments, classes, courses & prices, teachers, wages, parents & children, invoices, resources, announcements, content, support, reports, setup). Moderators sign in on the normal sign-in page. Only the main admin can manage moderators. Changing a moderator's permissions or password signs them out so the change applies straight away. Use an email that isn't also a parent or teacher account.
+
+## Classes, one-to-one times and lesson length (Admin → Classes)
+
+- **Classes** tab: edit any class's teacher, days, start time and length. Classes still pointing at the old sample teachers show a "Clear sample teachers" button.
+- **Lesson settings** tab: the length of group and one-to-one lessons ("Apply" changes every existing lesson of that type at once), and the minimum number of students before a group class appears to its teacher (default 2; one-to-one lessons always appear).
+- **One-to-one times** tab: tick which weekly times (any day including Saturday, any hour) families can choose on the one-to-one request form.
+
+## Teachers and wages (Admin → Teachers)
+
+Teachers have multiple subjects and levels (tick boxes). "Add lesson" creates a class for that teacher directly. The **Wages** tab adds up each teacher's hours from the timetable (finished lessons in the pay month, not counting hidden or paused classes) × their hourly pay, which you set there. The day the pay month starts is set on the same tab; the day the families' billing month starts is set in Invoices & Payments.
+
+## First lesson free
+
+A child's first lesson with each teacher is free and needs no payment up front. Parents see "First lesson free" on the class cards, in the enrol pop-up and on the enrolment page ("To pay before starting: £0"). When admin approves the request the child is enrolled straight away (no "Awaiting Payment" step); any further lessons in the period they chose go on a separate invoice ("After the free first lesson"), due a couple of days after that lesson. It's given once per child per teacher (a class with no teacher yet counts on its own). For a student admin adds directly, the free lesson comes off their next monthly invoice. Students already enrolled before this went live (29 Nov 2026) aren't treated as new.
+
+## Creating parent accounts for families (Admin → Parents & Children)
+
+"Create parent account" lets you set up a family yourself (handy for moving existing families over at launch): enter the parent's name, email and phone, and optionally their children (name and school year). The parent gets an email with a "Set up my account" button: they press it, choose a password, and they're signed in. Doing that also confirms their email. The link lasts 14 days. Until they've done it, the parent shows as "Invite sent", with a "Send set-up email" button if they lost the email. This needs email sending connected (Part 2).
+
+## Deleting accounts
+
+Admin → Parents & Children → a child's profile: "Remove from course" on any course withdraws an active place (or declines a request not yet approved). Admin → Parents & Children: delete a parent account (removes their children, class places, one-to-one requests, messages and unpaid invoices; paid invoices are kept as records) or remove a single child. Teachers are removed from Admin → Teachers (their classes are kept, unassigned).
+
+## Daily tasks (automatic)
+
+`netlify/functions/daily-tasks.mjs` runs every morning (07:00 UTC) once deployed. It:
+- emails families and teachers a reminder the day before each lesson;
+- emails invoice reminders 2 days before the due date, the day after it's missed, and a week later;
+- ends class places once a family's leaving date has passed;
+- if switched on in Admin → Invoices & Payments: creates each family's monthly invoices on the billing-start day, and frees a held place whose first invoice is overdue by the number of days you choose.
+
+Admin → Setup & Integrations shows when it last ran and has a "Run them now" button. Set `SITE_URL` so email links point at your real address.
+
+## Billing (Admin → Invoices & Payments)
+
+- Creating the month's invoices twice never bills anyone twice for the same month/term.
+- Each invoice can be edited (lines, due date), cancelled, marked paid, or have a refund recorded. Recording a refund doesn't move money: refund card payments in Stripe first.
+- Overdue invoices are highlighted (filter "Overdue") and shown on the dashboard. Parents can print or save a receipt from any paid invoice.
+
+## Lessons, holidays and new terms (Admin → Classes)
+
+- Open a class to cancel a single lesson (families and the teacher are told; it isn't charged or paid) or restore it.
+- Lesson settings → Holidays: no lessons, charges or teacher hours on those dates.
+- "New term" copies running group classes onto new dates, optionally moving the current students across.
+- Wages can count every finished lesson, or only lessons with attendance taken (Teachers → Wages). Tick "Teachers can see their own hours and pay" to show it on their dashboard.
+
+## Parent self-service
+
+From a course in My Courses, parents can stop it or pause it (7 days' notice, as in the Terms) or request a different class time, which admin approves in Enrolments. In Settings they can change their profile, email address and password, choose which emails they get, and delete their account; a child can be removed from the child's profile. Their dashboard shows a "What happens next" checklist until the first lesson.
+
+## Teachers
+
+Teachers can start a message to the parents of their students or to the MEA team, set their weekly availability (shown to admin when arranging one-to-one lessons), add the lesson link for each class, post class announcements (families are notified and emailed), and change their password.
+
+## Admin oversight
+
+- Support → All conversations: read-only view of every conversation.
+- Reports: enrolments, money (invoiced, paid, refunded by month), class sizes, and an activity log of what each admin/moderator changed.
+- The dashboard refreshes itself every 90 seconds and lists what needs attention (requests, class changes, overdue invoices, unread messages).
+- Admin → Content edits the site details, notice banner, FAQs, testimonials and legal pages for everyone (saved on the server). Announcements reach families in My MEA and by email.

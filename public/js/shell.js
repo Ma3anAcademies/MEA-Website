@@ -57,7 +57,7 @@ function footerHTML() {
     <div class="cline">${ic('clock')}<span>${SITE.hours}</span></div><div class="cline">${ic('globe')}<span>Online across the UK</span></div>
     <ul><li><a href="#/privacy">Privacy Policy</a></li><li><a href="#/terms">Terms &amp; Conditions</a></li><li><a href="#/cookies">Cookies Policy</a></li><li><a href="#/safeguarding">Safeguarding</a></li></ul></div>
   </div>
-  <div class="bar"><div class="wrap"><span>© ${new Date().getFullYear()} ${SITE.name}. All rights reserved.</span>${SITE.previewBuild ? h`<span>Preview build with sample content · <button data-act="resetDemo">Reset demo data</button></span>` : ''}</div></div></footer>`;
+  <div class="bar"><div class="wrap"><span>© ${new Date().getFullYear()} ${SITE.name}${/MEA Tuition/i.test(SITE.name) ? "" : " (MEA Tuition)"}. All rights reserved.</span></div></div></footer>`;
 }
 function shellPublic(out, u, path) {
   return h`<a class="skip" href="#main" data-act="skipMain">Skip to main content</a>${headerHTML(path, u)}<main id="main" tabindex="-1">${out.body}</main>${out.nofooter ? '' : footerHTML()}`;
@@ -66,7 +66,17 @@ function shellPublic(out, u, path) {
 /* ---------- parent portal ---------- */
 const PNAV = [['/my-mea', 'Dashboard', 'home'], ['/my-mea/children', 'My Children', 'users'], ['/my-mea/courses', 'My Courses', 'book-open'], ['/my-mea/timetable', 'Timetable', 'calendar'], ['/my-mea/learning', 'Learning Hub', 'folder'], ['/my-mea/homework', 'Homework', 'pencil'], ['/my-mea/progress', 'Progress', 'bar-chart'], ['/my-mea/payments', 'Payments', 'credit-card'], ['/my-mea/messages', 'Messages', 'message-square'], ['/my-mea/settings', 'Account Settings', 'settings']];
 const TNAV = [['/teacher', 'Dashboard', 'home'], ['/teacher/classes', 'My Classes', 'calendar'], ['/teacher/timetable', 'Timetable', 'clock'], ['/teacher/students', 'Students', 'users'], ['/teacher/resources', 'Teaching Resources', 'folder'], ['/teacher/assignments', 'Assignments', 'clipboard-list'], ['/teacher/attendance', 'Attendance', 'check-square'], ['/teacher/messages', 'Messages', 'message-square'], ['/teacher/announcements', 'Announcements', 'megaphone'], ['/teacher/settings', 'Profile & Settings', 'settings']];
-const ANAV = [['/admin', 'Dashboard', 'home'], ['/admin/enrolments', 'Enrolments', 'check-square'], ['/admin/classes', 'Classes', 'calendar'], ['/admin/courses', 'Courses', 'book-open'], ['/admin/teachers', 'Teachers', 'graduation-cap'], ['/admin/families', 'Parents & Children', 'users'], ['/admin/invoices', 'Invoices & Payments', 'credit-card'], ['/admin/resources', 'Learning Resources', 'folder'], ['/admin/announcements', 'Announcements', 'megaphone'], ['/admin/content', 'Content', 'file-text'], ['/admin/support', 'Support Queue', 'headset'], ['/admin/reports', 'Reports & Export', 'bar-chart'], ['/admin/setup', 'Setup & Integrations', 'key']];
+const ANAV = [['/admin', 'Dashboard', 'home'], ['/admin/enrolments', 'Enrolments', 'check-square'], ['/admin/classes', 'Classes', 'calendar'], ['/admin/courses', 'Courses', 'book-open'], ['/admin/teachers', 'Teachers', 'graduation-cap'], ['/admin/families', 'Parents & Children', 'users'], ['/admin/invoices', 'Invoices & Payments', 'credit-card'], ['/admin/resources', 'Learning Resources', 'folder'], ['/admin/announcements', 'Announcements', 'megaphone'], ['/admin/content', 'Content', 'file-text'], ['/admin/support', 'Support Queue', 'headset'], ['/admin/reports', 'Reports & Export', 'bar-chart'], ['/admin/setup', 'Setup & Integrations', 'key'], ['/admin/moderators', 'Moderators', 'shield-check']];
+/* Moderator accounts only see the admin areas they've been given. 'owner' = the main admin only. */
+const ADMIN_PERM_LABELS = { enrolments: 'Enrolments & one-to-one requests', classes: 'Classes & lesson settings', courses: 'Courses & prices', teachers: 'Teachers', wages: 'Teacher wages', families: 'Parents & children (incl. deleting)', invoices: 'Invoices & payments', resources: 'Learning resources', announcements: 'Announcements', content: 'Website content (FAQs, testimonials)', support: 'Support queue & parent messages', reports: 'Reports & export', setup: 'Setup & integrations, site details' };
+const ANAV_PERM = { '/admin/enrolments': 'enrolments', '/admin/classes': 'classes', '/admin/courses': 'courses', '/admin/teachers': ['teachers', 'wages'], '/admin/families': 'families', '/admin/invoices': 'invoices', '/admin/resources': 'resources', '/admin/announcements': 'announcements', '/admin/content': 'content', '/admin/support': 'support', '/admin/reports': 'reports', '/admin/setup': 'setup', '/admin/moderators': 'owner', '/admin/message-new': 'support' };
+function canAdmin(perm) {
+  const u = me(); if (!u || u.role !== 'admin') return false;
+  if (perm === 'owner') return !u.mod;
+  if (!u.mod) return true;
+  const ps = u.perms || []; return Array.isArray(perm) ? perm.some(p => ps.includes(p)) : ps.includes(perm);
+}
+function adminPermFor(path) { const hit = Object.keys(ANAV_PERM).filter(p => path === p || path.startsWith(p + '/')).sort((a, b) => b.length - a.length)[0]; return hit ? ANAV_PERM[hit] : null; }
 function sidebar(nav, path, u, tag, badges = {}) {
   const on = (p) => p === nav[0][0] ? path === p : isAct(path, p);
   return h`<aside class="side" id="side" aria-label="${tag} navigation"><a class="brand" href="#${nav[0][0]}" aria-label="MEA – ${nav[0][1]}"><img src="${IMG.logo_side}" alt="Ma3an Education Academies"></a><div class="tag">${tag}</div>
@@ -81,11 +91,11 @@ function topbar(out, u, kind) {
   ${kind === 'parent' ? h`<a class="ibtn" href="#/my-mea/notifications" aria-label="Notifications${nn ? ', ' + nn + ' unread' : ''}">${ic('bell')}${nn ? h`<span class="b">${nn}</span>` : ''}</a>` : ''}
   <a class="ibtn" href="#${msgP}" aria-label="Messages${mm ? ', ' + mm + ' unread' : ''}">${ic('mail')}${mm ? h`<span class="b">${mm}</span>` : ''}</a>
   ${kind === 'parent' ? h`<a class="ibtn" href="#/my-mea/support" aria-label="Help and support">${ic('help-circle')}</a>` : ''}
-  <div class="menu"><button class="who-btn" data-act="toggleMenu" aria-haspopup="true" aria-expanded="false">${avatar(u.name, 0)}<span class="nm"><small>${kind === 'parent' ? 'Welcome,' : cap(kind)}</small><b>${u.name}</b></span>${ic('chevron-down')}</button>
+  <div class="menu"><button class="who-btn" data-act="toggleMenu" aria-haspopup="true" aria-expanded="false">${avatar(u.name, 0)}<span class="nm"><small>${kind === 'parent' ? 'Welcome,' : kind === 'admin' && u.mod ? 'Moderator' : cap(kind)}</small><b>${u.name}</b></span>${ic('chevron-down')}</button>
   <div class="menu-pop">${kind === 'parent' ? h`<a href="#/my-mea/settings">${ic('settings')}Account Settings</a><a href="#/my-mea/support">${ic('help-circle')}Help &amp; Support</a>` : h`<a href="#/">${ic('globe')}View public website</a>`}<button data-act="signOut">${ic('log-out')}Sign out</button></div></div></header>`;
 }
 function shellApp(out, u, path, kind) {
-  const nav = kind === 'parent' ? PNAV : kind === 'teacher' ? TNAV : ANAV;
+  const nav = kind === 'parent' ? PNAV : kind === 'teacher' ? TNAV : ANAV.filter(([p]) => !ANAV_PERM[p] || canAdmin(ANAV_PERM[p]));
   const tag = kind === 'parent' ? 'My MEA' : kind === 'teacher' ? 'Teacher Portal' : 'Admin Portal';
   const badges = {};
   if (kind === 'parent') { const m = unreadThreads(u); if (m) badges['/my-mea/messages'] = m; }
@@ -109,6 +119,7 @@ function render(opts = {}) {
   if (r && r.opt.role) {
     if (!u) { go('/account/sign-in' + qs({ return: path + qs(q) }), true); return; }
     if (!r.opt.role.includes(u.role)) { go(homeFor(u), true); return; }
+    if (u.role === 'admin' && path !== '/admin') { const need = adminPermFor(path); if (need && !canAdmin(need)) { go('/admin', true); return; } }
   }
   let out;
   try { out = r ? r.fn(params, q, u) : notFoundView(); }
@@ -156,7 +167,6 @@ Actions.toggleSide = () => { const s = $('#side'), o = !s.classList.contains('op
 Actions.skipMain = (t, e) => { e.preventDefault(); const m = $('#main'); if (m) m.focus(); };
 Actions.closeModal = () => closeModal();
 Actions.signOut = () => { if (LIVE_BACKEND) api('logout', { method: 'POST' }); S.session = null; save(); toast('You have been signed out.'); go('/account/sign-in', true); };
-Actions.resetDemo = () => { resetStore(); toast('Demo data reset.'); go('/', true); };
 Actions.acc = t => { const a = document.getElementById(t.getAttribute('aria-controls')), o = t.getAttribute('aria-expanded') !== 'true'; t.setAttribute('aria-expanded', o); a.hidden = !o; };
 Actions.toggleFilters = t => { const b = $('#fbody'), o = !b.classList.contains('open'); b.classList.toggle('open', o); t.setAttribute('aria-expanded', o); };
 

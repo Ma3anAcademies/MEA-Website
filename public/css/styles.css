@@ -711,3 +711,51 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px}
 .cb-foot a{font-weight:600}.cb-clear{margin-left:auto;background:none;border:0;color:var(--muted);cursor:pointer;font:inherit}
 @media (max-width:520px){.cb{right:12px;bottom:12px}.cb-fab span{display:none}.cb-fab{padding:14px}.cb-panel{position:fixed;right:8px;left:8px;bottom:72px;width:auto}}
 @media (prefers-reduced-motion:reduce){.cb-typing i{animation:none}}
+
+/* ---- "group or one-to-one" chooser (same everywhere a parent enrols) ---- */
+.lc{display:grid;gap:14px}
+.lc-intro{margin:0;font-weight:600}
+.lc-opt{border:2px solid var(--line);border-radius:16px;padding:16px 18px;background:#fff;min-width:0}
+.lc-opt h3{display:flex;align-items:center;gap:8px;margin:0 0 4px;font-size:1.05rem;flex-wrap:wrap}
+.lc-opt h3 svg{width:20px;height:20px;flex:none}
+.lc-opt h3 .pr{margin-left:auto;font-size:.9rem;font-weight:600;color:var(--blue-d);white-space:nowrap}
+.lc-opt>p{margin:0 0 10px;color:var(--muted);font-size:.92rem}
+.lc-slots{display:grid}
+.lc-slot{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--line)}
+.lc-slot .info{flex:1 1 220px;min-width:0}
+.tline{display:flex;align-items:center;gap:6px;margin:2px 0}
+.tline svg{width:15px;height:15px;flex:none}
+.lc-slot .act{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:flex-end}
+.lc-free{display:flex;gap:8px;align-items:center;margin:0;font-size:.9rem;color:var(--green)}
+.lc-free svg{width:18px;height:18px;flex:none}
+@media (max-width:520px){.lc-slot .act{width:100%;justify-content:space-between}}
+/* admin: fieldsets, checkbox grids, one-to-one time grid */
+.fs{border:1px solid var(--line);border-radius:12px;padding:12px 14px 6px;margin:14px 0;min-width:0}
+.fs legend{font-weight:600;padding:0 6px}
+.fs.full{grid-column:1/-1}
+.chk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:2px 12px}
+.chk-grid .check{padding:5px 0}
+.o2o-grid{min-width:520px}
+.o2o-grid td,.o2o-grid th{text-align:center;padding:6px 8px}
+.o2o-grid tbody th{text-align:left;white-space:nowrap}
+.o2o-grid td.off{color:var(--muted);background:var(--bg-soft,#f5f7fa)}
+.o2o-grid input{width:18px;height:18px}
+
+.o2o-grid thead .link-btn{color:#fff;text-decoration:none}
+.o2o-grid thead .link-btn:hover{text-decoration:underline}
+.o2o-grid thead th{position:sticky;top:0;z-index:1}
+/* first lesson free */
+.free-banner{display:flex;gap:12px;align-items:flex-start;background:var(--green-50);border:2px solid var(--green);color:var(--ink);border-radius:16px;padding:14px 18px;margin-bottom:18px}
+.free-banner svg{width:24px;height:24px;flex:none;color:var(--green);margin-top:2px}
+.free-banner strong{display:block;font-size:1.05rem;color:var(--green)}
+.free-txt{color:var(--green)}
+
+/* Printing an invoice or receipt: just the invoice, no menus or buttons. */
+.print-only { display: none; }
+@media print {
+  .side, .tb, .hdr, .ftr, footer, .no-print, .chat-fab, #chat, .toast, nav, .tabs, .btn { display: none !important; }
+  .print-only { display: block !important; }
+  body, main, .main, .content { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+  .panel.print-area { box-shadow: none !important; border: 0 !important; max-width: none !important; }
+  a[href^="#/my-mea/payments"] { display: none !important; }
+}

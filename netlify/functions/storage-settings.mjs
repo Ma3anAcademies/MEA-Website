@@ -1,4 +1,4 @@
-import { readToken } from "./_lib/auth.mjs";
+import { readToken, adminCan } from "./_lib/auth.mjs";
 import { getSettings, getSettingsForAdmin, saveProviderCredentials, setActiveProvider } from "./_lib/storage-settings.mjs";
 import * as gdrive from "./_lib/storage/gdrive-provider.mjs";
 import * as onedrive from "./_lib/storage/onedrive-provider.mjs";
@@ -10,6 +10,7 @@ const TESTERS = { gdrive, onedrive, github };
 export default async (req) => {
   const payload = readToken(req);
   if (!payload || payload.role !== "admin") return err(401, "Admin sign-in required.");
+  if (!(await adminCan(payload, "setup"))) return err(403, "Your account doesn't have access to this area.");
 
   if (req.method === "GET") return json(await getSettingsForAdmin());
 

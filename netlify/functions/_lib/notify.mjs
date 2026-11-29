@@ -1,19 +1,17 @@
 // Emails someone when a new message arrives for them (parent, teacher or admin).
 // - Sent only if email is set up (RESEND_API_KEY); otherwise silently skipped.
-// - Never contains the message text (privacy); it links to the sign-in page.
-// - At most one email per conversation every 10 minutes, so a back-and-forth
-//   chat doesn't flood anyone's inbox.
+// - Includes the message itself, and the button opens that conversation directly
+//   (via sign-in first, if needed).
 // - Respects the "Messages" switch in Settings > Notifications.
-import { getNamedStore } from "./store.mjs";
 import { getParent } from "./parents.mjs";
 import { getTeacher } from "./teachers.mjs";
 import { emailConfigured, sendNewMessageEmail } from "./email.mjs";
+import { listModerators } from "./moderators.mjs";
 
-const prefs = () => getNamedStore("prefs");
-const GAP = 10 * 60 * 1000;
+import { setPrefs, wants } from "./prefs.mjs";
 
-export async function setMessagePref(userId, on) { await prefs().setJSON(`m:${userId}`, { on: !!on }); }
-async function wantsMessages(userId) { const v = await prefs().get(`m:${userId}`, { type: "json" }).catch(() => null); return !v || v.on !== false; }
+export async function setMessagePref(userId, on) { await setPrefs(userId, { messages: !!on }); }
+const wantsMessages = (userId) => wants(userId, "messages");
 
 async function nameOf(role, id) {
   if (role === "parent") { const p = await getParent(id); return p ? p.name : "A parent"; }
@@ -21,28 +19,38 @@ async function nameOf(role, id) {
   return "MEA Support Team";
 }
 
-/** thread = the conversation; sender = { id, role }; origin = the site's address, e.g. https://meatuition.org.uk */
-export async function notifyNewMessage(thread, sender, origin) {
+/** thread = the conversation; sender = { id, role }; origin = the site's address, e.g.
+    https://meatuition.org.uk (SITE_URL overrides it); text = the message just sent. */
+export async function notifyNewMessage(thread, sender, origin, text) {
   try {
     if (!emailConfigured()) return;
-    const toParent = sender.role !== "parent";
-    const key = `t:${thread.id}:${toParent ? "p" : "s"}`;
-    const last = await prefs().get(key, { type: "json" }).catch(() => null);
-    if (last && Date.now() - last.at < GAP) return;
-
-    let to = "", name = "", userId = "", link = "";
+    const site = (process.env.SITE_URL || origin || "").replace(/\/+$/, "");
+    // The recipient is whoever is on the other side of the conversation from the sender.
+    const toParent = sender.side ? sender.side === "staff" : sender.role !== "parent";
+    const recipients = []; // { to, name, userId }
+    let link = "";
     if (toParent) {
-      const p = await getParent(thread.parentId); if (!p) return;
-      to = p.email; name = p.name; userId = p.id; link = `${origin}/#/my-mea/messages/${thread.id}`;
+      // The "parent" side is usually a parent, but a teacher when a teacher wrote to the MEA team.
+      const p = await getParent(thread.parentId), t = p ? null : await getTeacher(thread.parentId);
+      if (p) { recipients.push({ to: p.email, name: p.name, userId: p.id }); link = `${site}/#/my-mea/messages/${thread.id}`; }
+      else if (t) { recipients.push({ to: t.email, name: t.name, userId: t.id }); link = `${site}/#/teacher/messages/${thread.id}`; }
+      else return;
     } else if (thread.staffId === "admin") {
-      to = process.env.ADMIN_NOTIFY_EMAIL || ""; name = "MEA Support"; userId = "admin"; link = `${origin}/#/admin/support?tab=messages`;
+      // The MEA support inbox: the admin notification address, plus every moderator
+      // who has the "support" permission.
+      link = `${site}/#/admin/support/${thread.id}`;
+      if (process.env.ADMIN_NOTIFY_EMAIL) recipients.push({ to: process.env.ADMIN_NOTIFY_EMAIL, name: "MEA Support", userId: "admin" });
+      for (const m of await listModerators()) if ((m.perms || []).includes("support")) recipients.push({ to: m.email, name: m.name, userId: "mod:" + m.id });
     } else {
       const t = await getTeacher(thread.staffId); if (!t) return;
-      to = t.email; name = t.name; userId = t.id; link = `${origin}/#/teacher/messages`;
+      recipients.push({ to: t.email, name: t.name, userId: t.id }); link = `${site}/#/teacher/messages/${thread.id}`;
     }
-    if (!to || !(await wantsMessages(userId))) return;
-    const from = toParent ? await nameOf(sender.role, sender.id) : await nameOf("parent", thread.parentId);
-    await sendNewMessageEmail(to, name, from, link);
-    await prefs().setJSON(key, { at: Date.now() });
+    const from = sender.role === "admin" ? "MEA Support Team" : await nameOf(sender.role, sender.id);
+    const seen = new Set();
+    for (const r of recipients) {
+      if (!r.to || seen.has(r.to.toLowerCase())) continue; seen.add(r.to.toLowerCase());
+      if (!(await wantsMessages(r.userId))) continue;
+      await sendNewMessageEmail(r.to, r.name, from, link, { subject: thread.subject, text });
+    }
   } catch (e) { console.error("notifyNewMessage failed", e); }
 }

@@ -1,21 +1,17 @@
 import crypto from "node:crypto";
-import { getNamedStore } from "./store.mjs";
+import { getNamedStore, listJSON } from "./store.mjs";
 
 const store = () => getNamedStore("children");
 const keyOf = (parentId, childId) => `${parentId}:${childId}`;
 
 export async function listChildren(parentId) {
-  const { blobs } = await store().list({ prefix: `${parentId}:` });
-  const out = [];
-  for (const b of blobs) { const v = await store().get(b.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+  const out = await listJSON(store(), `${parentId}:`);
   return out.sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /** Admin-only: every child, across every family. */
 export async function listAllChildren() {
-  const { blobs } = await store().list({ prefix: "" });
-  const out = [];
-  for (const b of blobs) { const v = await store().get(b.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+  const out = await listJSON(store(), "");
   return out;
 }
 
