@@ -20,7 +20,7 @@ Both start from My MEA > Find a Course, or by pressing Enrol on any course. Enro
 Teachers: the teacher's name is shown on each class when choosing a course ("Teacher to be confirmed" if not yet assigned). Their qualifications are shown on the course page when MEA has published their profile.
 
 FIRST LESSON FREE
-A child's first lesson with each teacher is free. If the child has never had a class with that teacher, one lesson's fee comes off the first invoice for that class automatically (the enrolment summary shows "First lesson free"). It applies once per child per teacher, for group and one-to-one lessons. If a first invoice would be £0 (for example a single free lesson), the place is confirmed straight away with nothing to pay.
+A child's first lesson with each teacher is free, and there is nothing to pay before it. If the child has never had a class with that teacher, the class shows a "First lesson free" label, and the enrolment page shows the first lesson as Free and £0 to pay before starting. When MEA approves the request, the child is enrolled straight away (no "Awaiting Payment" step) and can join the first lesson. Any further lessons in the period chosen (monthly, termly or custom) are put on a separate invoice that is due a couple of days after the free lesson. It applies once per child per teacher, for group and one-to-one lessons. If the class has no teacher assigned yet, the first lesson in that class is still free.
 
 HOW TO SIGN UP AND ENROL (step by step)
 1. Create a parent account (Create Parent Account). Enter name, email, UK phone number and a password (at least 8 characters including a number), and accept the Terms and Privacy Policy. Verify the email from the message sent.

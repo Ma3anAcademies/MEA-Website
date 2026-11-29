@@ -33,6 +33,7 @@ export default async (req) => {
       // lessons the invoice line covers.
       const [allEnrolments, allChildren, allClasses, allCourses, prices, teachers] = await Promise.all([listEnrolments(), listAllChildren(), listClasses(), listCourses(), getPricing(), listTeachers()]);
       const flagUpdates = [];
+      const realTeacherIds = new Set(teachers.map((t) => t.id));
       const active = allEnrolments.filter((e) => e.status === "Active");
       const byParent = new Map();
       const customBilledIds = [];
@@ -48,7 +49,7 @@ export default async (req) => {
         const { feePerLesson, lessons, total: grossTotal } = periodTotal(cls, course, period, null, e, prices);
         if (lessons < 1) continue; // nothing left to teach in this period
         // First lesson with each teacher is free (see _lib/freelesson.mjs).
-        const free = freeLessonEligible(e, cls, allEnrolments, allClasses);
+        const free = freeLessonEligible(e, cls, allEnrolments, allClasses, { realTeacherIds });
         const teacher = free ? teachers.find((t) => t.id === cls.teacherId) : null;
         const rawTotal = free ? minusOneLesson(grossTotal, feePerLesson, lessons) : grossTotal;
         const bundlePct = Math.max(0, Math.min(100, Number(e.bundleDiscountPct) || 0));

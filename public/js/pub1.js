@@ -40,8 +40,9 @@ function classCard(cl, u, year, levelLabel, opts) {
   // (the portal Find a Course page) — adds a toggle button that adds/removes
   // the class from UI.basket, alongside (not instead of) the normal Enrol link.
   const inBasket = opts && opts.select && UI.basket && UI.basket.some(b => b.classId === cl.id);
+  const kidId = u && u.role === 'parent' ? (opts && opts.kidId) || (UI.kid && childById(UI.kid) && childById(UI.kid).parentId === u.id ? UI.kid : '') : '', free = kidId && freeLessonLikely(kidId, cl);
   const selectBtn = opts && opts.select && a.k !== 'closed' ? h`<button type="button" class="btn ${inBasket ? 'btn-primary' : 'btn-outline'} btn-sm" data-act="basketToggle" data-id="${cl.id}" aria-pressed="${!!inBasket}">${ic(inBasket ? 'check-circle' : 'plus')}${inBasket ? 'Selected' : 'Select'}</button>` : '';
-  return h`<article class="ccard acc-${grpOf(co.subject)}"><div class="chips">${levelChip}${co.board ? chip(co.board, 'chip-grey') : ''}${chip(a.label, a.cls, a.icon)}</div>
+  return h`<article class="ccard acc-${grpOf(co.subject)}"><div class="chips">${levelChip}${co.board ? chip(co.board, 'chip-grey') : ''}${chip(a.label, a.cls, a.icon)}${free ? chip('First lesson free', 'chip-green', 'sparkles') : ''}</div>
   <h3><a href="#/courses/${co.slug}">${mainTitle}</a></h3><div class="small muted">${subLine}</div>
   <div class="meta"><div>${ic('calendar')}<span>${sc.days}</span></div><div>${ic('clock')}<span>${sc.time} (UK time)</span></div><div>${ic('graduation-cap')}<span>${teacherName(cl)}</span></div><div>${ic('laptop')}<span>Live online classes</span></div><div>${ic('layers')}<span>${classWhen(cl)}</span></div></div>
   <div class="foot">${me() ? h`<div class="fee">${money(classFee(cl))} <small>/ lesson</small></div>` : h`<div class="small muted">Sign in to see prices</div>`}${co.trial ? chip('Trial class available', 'chip-purple', 'sparkles') : ''}</div>
@@ -179,24 +180,24 @@ Changes.cfYL = el => { const v = el.value; setQuery(v.startsWith('L:') ? { level
 /* The one "how would you like to learn?" pop-up, used for every Enrol / Join Waitlist
    button and every subject choice a parent makes: group sessions (each time slot with
    its teacher, price and availability) or one-to-one. Same layout everywhere. */
-function learnChooser({ who, subjectId, level, board, classes, more }) {
+function learnChooser({ who, kidId, subjectId, level, board, classes, more }) {
   const u = me(), s = subj(subjectId), open = classes.filter(cl => avail(cl).k !== 'closed');
   const prices = open.map(classFee), from = prices.length ? Math.min(...prices) : levelPrice(level, 'group');
   const slot = cl => { const sc = schedText(cl), aa = avail(cl), ee = enrolLink(cl, u), co = clsCourse(cl);
     return h`<div class="lc-slot"><div class="info"><div class="strong">${sc.days} · ${sc.time}</div><div class="small muted">${co.title}</div>${teacherLine(cl)}<div class="small muted">${[classWhen(cl), money(classFee(cl)) + ' / lesson'].join(' · ')}</div></div>
-      <div class="act">${chip(aa.label, aa.cls, aa.icon)}${ee ? h`<button type="button" class="btn ${aa.k === 'full' ? 'btn-outline-pink' : 'btn-pink'} btn-sm" data-act="courseGo" data-href="${ee.href}">${ee.label}</button>` : ''}</div></div>`; };
+      <div class="act">${kidId && freeLessonLikely(kidId, cl) ? chip('First lesson free', 'chip-green', 'sparkles') : ''}${chip(aa.label, aa.cls, aa.icon)}${ee ? h`<button type="button" class="btn ${aa.k === 'full' ? 'btn-outline-pink' : 'btn-pink'} btn-sm" data-act="courseGo" data-href="${ee.href}">${ee.label}</button>` : ''}</div></div>`; };
   return h`<div class="lc"><p class="lc-intro">How would ${who} like to learn ${s.name}?</p>
     <section class="lc-opt"><h3>${ic('users')}<span>Group sessions</span><span class="pr">${prices.length > 1 && Math.max(...prices) !== from ? 'from ' : ''}${money(from)} / lesson</span></h3><p>Live small-group classes. Choose a time:</p>
       ${open.length ? h`<div class="lc-slots">${open.map(slot)}</div>` : h`<p class="muted" style="margin:0">No group times are open right now — try one-to-one, or contact us.</p>`}${more || ''}</section>
     <section class="lc-opt"><h3>${ic('user')}<span>One-to-one</span><span class="pr">${money(levelPrice(level, 'one2one'))} / lesson</span></h3><p>A tutor just for ${who}. Tick the times you're free and we arrange the lessons.</p>
       <button type="button" class="btn btn-outline btn-sm" data-act="courseOne" data-s="${subjectId}" data-b="${board || ''}">Choose one-to-one</button></section>
-    <p class="lc-free">${ic('sparkles')}<span>The first lesson with each teacher is free.</span></p></div>`;
+    <p class="lc-free">${ic('sparkles')}<span><strong>The first lesson with each teacher is free</strong> — nothing to pay before it.</span></p></div>`;
 }
 /* Enrol Child on a course: choose group (and which slot) or one-to-one first. */
 Actions.courseEnrol = t => {
   const co = courseBySlug(t.dataset.slug); if (!co) return;
   const u = me(), kid = UI.kid && childById(UI.kid) && childById(UI.kid).parentId === (u && u.id) ? childById(UI.kid) : null;
-  openModal({ title: `Enrol in ${co.title}`, body: learnChooser({ who: kid ? kid.first : 'your child', subjectId: co.subject, level: co.level, board: co.board, classes: S.classes.filter(c => c.courseId === co.id) }) });
+  openModal({ title: `Enrol in ${co.title}`, body: learnChooser({ who: kid ? kid.first : 'your child', kidId: kid ? kid.id : '', subjectId: co.subject, level: co.level, board: co.board, classes: S.classes.filter(c => c.courseId === co.id) }) });
 };
 Actions.courseGo = t => { closeModal(); go(t.dataset.href); };
 Actions.courseOne = t => { closeModal(); go('/my-mea/courses/one-to-one' + qs({ subject: t.dataset.s, board: t.dataset.b || '' })); };

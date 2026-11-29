@@ -370,7 +370,7 @@ Teachers have multiple subjects and levels (tick boxes). "Add lesson" creates a 
 
 ## First lesson free
 
-A child's first lesson with each teacher is free. One lesson's fee comes off the first invoice for that class automatically (the "first payment" invoice when a request is accepted, or the next monthly invoice for a student you add directly). It's given once per child per teacher; students who were already enrolled before this feature went live (29 Nov 2026) aren't treated as new.
+A child's first lesson with each teacher is free and needs no payment up front. Parents see "First lesson free" on the class cards, in the enrol pop-up and on the enrolment page ("To pay before starting: £0"). When admin approves the request the child is enrolled straight away (no "Awaiting Payment" step); any further lessons in the period they chose go on a separate invoice ("After the free first lesson"), due a couple of days after that lesson. It's given once per child per teacher (a class with no teacher yet counts on its own). For a student admin adds directly, the free lesson comes off their next monthly invoice. Students already enrolled before this went live (29 Nov 2026) aren't treated as new.
 
 ## Deleting accounts
 

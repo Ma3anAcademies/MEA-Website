@@ -744,3 +744,8 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px}
 .o2o-grid thead .link-btn{color:#fff;text-decoration:none}
 .o2o-grid thead .link-btn:hover{text-decoration:underline}
 .o2o-grid thead th{position:sticky;top:0;z-index:1}
+/* first lesson free */
+.free-banner{display:flex;gap:12px;align-items:flex-start;background:var(--green-50);border:2px solid var(--green);color:var(--ink);border-radius:16px;padding:14px 18px;margin-bottom:18px}
+.free-banner svg{width:24px;height:24px;flex:none;color:var(--green);margin-top:2px}
+.free-banner strong{display:block;font-size:1.05rem;color:var(--green)}
+.free-txt{color:var(--green)}

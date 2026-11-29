@@ -70,7 +70,10 @@ const activeCount = cl => S.enrolments.filter(e => e.classId === cl.id && e.stat
 const teacherCanSee = cl => isO2OClass(cl) || activeCount(cl) >= (+SITE.minStudents || 1);
 /* First lesson free: a child's first lesson with each teacher costs nothing. Mirrors the
    server rule (netlify/functions/_lib/freelesson.mjs) so families see it before enrolling. */
-const freeLessonLikely = (childId, cl) => !!(cl && cl.teacherId && !teacherOf(cl).missing) && !S.enrolments.some(e => e.childId === childId && e.classId !== cl.id && ['Active', 'Completed', 'Awaiting Payment'].includes(e.status) && (classById(e.classId) || {}).teacherId === cl.teacherId);
+const teacherKey = cl => !teacherOf(cl).missing ? 't:' + cl.teacherId : 'c:' + cl.id;   // no teacher yet: the class counts as "the teacher"
+const freeLessonLikely = (childId, cl) => !!cl && !!childId && !S.enrolments.some(e => e.childId === childId && e.classId !== cl.id && ['Active', 'Completed', 'Awaiting Payment'].includes(e.status) && classById(e.classId) && teacherKey(classById(e.classId)) === teacherKey(cl));
+/* A billing total with the free first lesson taken off: { ...t, free, rest, restTotal }. */
+const withFreeLesson = (t, free) => free && t.lessons >= 1 ? { ...t, free: true, rest: t.lessons - 1, restTotal: Math.round(t.feePerLesson * (t.lessons - 1) * 100) / 100 } : { ...t, free: false, rest: t.lessons, restTotal: t.total };
 const lessonsInTerm = cl => { const from = todayISO() > S.term.start ? todayISO() : S.term.start; return classSessions(cl, from, S.term.end).length; };
 const lessonsInMonth = (cl, fromISO) => { const from = fromISO || todayISO(); return classSessions(cl, from, periodMonth(from, SITE.billingMonthStart).end).length; };
 function periodLessons(cl, period) { return period === 'term' ? lessonsInTerm(cl) : lessonsInMonth(cl); }

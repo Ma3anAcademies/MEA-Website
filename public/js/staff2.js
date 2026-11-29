@@ -73,20 +73,20 @@ Forms.o2oArrangeGo = async (f, v) => {
   const cls = { id: uid('cl'), courseId: co.id, teacherId: v.teacher, days: [{ d, start, end }], term: S.term.name, startDate: first, endDate: v.until, capacity: 1, meetingUrl: v.meeting || '', feeOverride: +v.fee, enrolOpen: false, status: 'Running', kind: 'o2o' };
   if (LIVE_BACKEND) { const r = await api('classes', { method: 'POST', body: cls }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not create the lesson — please try again.'); return; } cls.id = r.data.class.id; cls.live = true; }
   S.classes.push(cls);
-  let enId = uid('en'), status = 'Active', invoice = false;
+  let enId = uid('en'), status = 'Active', invoice = false, freeL = false;
   if (LIVE_BACKEND) {
     const r = await api('enrolments', { method: 'POST', body: { childId: k.id, classId: cls.id, billingPeriod: 'month', awaitPayment: true } });
     if (!r.ok) { S.classes = S.classes.filter(c => c.id !== cls.id); await api('classes', { method: 'PATCH', body: { id: cls.id, status: 'Ended' } }); toast((r.data && r.data.error) || 'Could not enrol the child — please try again.'); return; }
-    enId = r.data.enrolment.id; status = r.data.enrolment.status; invoice = !!r.data.invoice;
+    enId = r.data.enrolment.id; status = r.data.enrolment.status; invoice = !!r.data.invoice; freeL = !!r.data.freeLesson;
   }
   S.enrolments.push({ id: enId, childId: k.id, classId: cls.id, status, billingPeriod: 'month', created: todayISO(), live: LIVE_BACKEND });
   const note = (v.note || '').trim() || `${pname(v.teacher)}, ${DAYS[d]} ${o2oHourLabel(hr)} from ${fmtDate(first, 'dmy')}`;
   if (LIVE_BACKEND && x.live) { const r = await api('onetoone', { method: 'PATCH', body: { id: x.id, status: 'Arranged', note, classId: cls.id, enrolmentId: enId, teacherId: v.teacher } }); if (!r.ok) toast('Lesson created, but the request could not be marked arranged. Refresh and check.'); }
   Object.assign(x, { status: 'Arranged', note, classId: cls.id, enrolmentId: enId, teacherId: v.teacher });
-  addNotif(k.parentId, 'Enrolments', k.id, `One-to-one ${subj(x.subject).name} for ${k.first} is arranged: ${note}.${status === 'Awaiting Payment' ? ' Pay the first invoice to confirm it.' : ''}`, status === 'Awaiting Payment' ? '/my-mea/payments' : '/my-mea/courses');
+  addNotif(k.parentId, 'Enrolments', k.id, `One-to-one ${subj(x.subject).name} for ${k.first} is arranged: ${note}.${freeL ? ' The first lesson is free — nothing to pay before it.' : status === 'Awaiting Payment' ? ' Pay the first invoice to confirm it.' : ''}`, status === 'Awaiting Payment' ? '/my-mea/payments' : '/my-mea/courses');
   save(); closeModal();
   if (invoice) await mirrorAllInvoices(me());
-  toast(status === 'Awaiting Payment' ? 'Lesson arranged. First-payment invoice sent to the parent.' : 'Lesson arranged.'); render({ keepScroll: true });
+  toast(freeL ? 'Lesson arranged. The first lesson is free, so it is confirmed with nothing to pay first.' : status === 'Awaiting Payment' ? 'Lesson arranged. First-payment invoice sent to the parent.' : 'Lesson arranged.'); render({ keepScroll: true });
 };
 Actions.o2oSet = t => {
   const arr = t.dataset.s === 'Arranged';
@@ -104,24 +104,27 @@ Actions.aeSet = async t => {
   const e = S.enrolments.find(x => x.id === t.dataset.id), cl = classById(e.classId), co = clsCourse(cl), k = childById(e.childId), s = t.dataset.s;
   if (s === 'Active' && seatsLeft(cl) === 0 && e.status !== 'Pending Confirmation') { toast('This class is full. Increase the capacity first.'); return; }
   if (s === 'Active' && e.status === 'Pending Confirmation' && filledCount(cl) > cl.capacity) { toast('This class is over capacity.'); return; }
-  let newStatus = s, invoice = null;
+  let newStatus = s, invoice = null, freeL = false;
   if (LIVE_BACKEND && e.live) {
     const r = await api('enrolments', { method: 'PATCH', body: { id: e.id, status: s } });
     if (!r.ok) { toast((r.data && r.data.error) || 'Could not update — please try again.'); return; }
     // Approving/offering a place ("Active") doesn't put the child straight on the roster
     // any more — the backend bills the first payment and hands back "Awaiting Payment"
     // instead, so reflect whatever status actually came back, not what was requested.
-    newStatus = r.data.enrolment.status; invoice = r.data.invoice || null;
+    newStatus = r.data.enrolment.status; invoice = r.data.invoice || null; freeL = !!r.data.freeLesson;
   }
   e.status = newStatus;
-  const txt = newStatus === 'Awaiting Payment'
+  const txt = freeL
+    ? `${k.first}'s place in ${co.title} is confirmed. The first lesson is free, so there's nothing to pay before it.${invoice ? ` The invoice for the other lessons is due ${fmtDate(invoice.dueDate, 'dmy')}.` : ''}`
+    : newStatus === 'Awaiting Payment'
     ? `${k.first}'s place in ${co.title} is reserved — pay the first invoice${invoice ? ` (due ${fmtDate(invoice.dueDate, 'dmy')})` : ''} to confirm it.`
     : newStatus === 'Active' ? `Enrolment confirmed: ${k.first} is now enrolled in ${co.title}.`
     : s === 'Declined' ? `Your enrolment request for ${co.title} (${k.first}) could not be accepted. Please contact support.`
     : `${k.first} has been withdrawn from ${co.title}.`;
   if (!k.synthetic) addNotif(k.parentId, 'Enrolments', k.id, txt, newStatus === 'Awaiting Payment' ? '/my-mea/payments' : '/my-mea/courses');
   save();
-  if (invoice) { await mirrorAllInvoices(me()); toast('Approved — first-payment invoice sent to the parent.'); }
+  if (freeL) { if (invoice) await mirrorAllInvoices(me()); toast(`Approved — first lesson free, so ${k.first} is enrolled now with nothing to pay first.`); }
+  else if (invoice) { await mirrorAllInvoices(me()); toast('Approved — first-payment invoice sent to the parent.'); }
   else toast('Enrolment updated: ' + newStatus);
   render({ keepScroll: true });
 };
