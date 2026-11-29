@@ -9,6 +9,7 @@ import { notifyClassParents } from "./_lib/notifications.mjs";
 import { sendNotice } from "./_lib/email.mjs";
 import { siteUrl, wants } from "./_lib/prefs.mjs";
 import { logAction } from "./_lib/audit.mjs";
+import { pushTo } from "./_lib/push.mjs";
 import { json, err } from "./_lib/http.mjs";
 
 const DAYN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -17,8 +18,10 @@ const fmt = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-GB", { 
 async function tellTeacher(cls, origin) {
   try {
     if (!cls.teacherId) return;
-    const t = await getTeacher(cls.teacherId); if (!t || !t.email || !(await wants(t.id, "email"))) return;
+    const t = await getTeacher(cls.teacherId); if (!t) return;
     const co = await getCourse(cls.courseId);
+    await pushTo(t.id, { title: "You've been given a class", body: `${co ? co.title : "New class"}: ${(cls.days || []).map((d) => `${DAYN[d.d]}s ${d.start}`).join(", ")}`, url: "/#/teacher/classes" });
+    if (!t.email || !(await wants(t.id, "email"))) return;
     await sendNotice({ to: t.email, name: t.name, subject: `You've been given a class: ${co ? co.title : "new class"}`, heading: "New class", paragraphs: [`You're now the teacher for ${co ? co.title : "a class"}: ${(cls.days || []).map((d) => `${DAYN[d.d]}s ${d.start}–${d.end}`).join(", ")}, from ${cls.startDate || "now"} to ${cls.endDate || "the end of term"}.`, cls.kind === "o2o" || cls.capacity === 1 ? "" : "It appears in your Teacher Portal once enough students have joined."], button: { label: "Open Teacher Portal", link: `${await siteUrl(origin)}/#/teacher/classes` } });
   } catch (e) { console.error("tellTeacher failed", e); }
 }
@@ -121,7 +124,7 @@ export default async (req) => {
       const co = await getCourse(cls.courseId), title = co ? co.title : "your class";
       const text = `The ${title} lesson on ${fmt(date)} is cancelled${reason ? ` (${String(reason).slice(0, 200)})` : ""}. You won't be charged for it.`;
       const families = await notifyClassParents(id, { type: "Classes", text, route: "/my-mea/timetable" }, { email: { subject: `Lesson cancelled: ${title}, ${fmt(date)}`, heading: "Lesson cancelled", paragraphs: [text], button: { label: "View timetable" } }, origin });
-      if (cls.teacherId) { const t = await getTeacher(cls.teacherId); if (t && t.email) await sendNotice({ to: t.email, name: t.name, subject: `Lesson cancelled: ${title}, ${fmt(date)}`, heading: "Lesson cancelled", paragraphs: [`Your ${title} lesson on ${fmt(date)} has been cancelled${reason ? ` (${reason})` : ""}. It won't count towards your hours.`] }); }
+      if (cls.teacherId) { const t = await getTeacher(cls.teacherId); if (t) await pushTo(t.id, { title: "Lesson cancelled", body: `${title} on ${fmt(date)}${reason ? ` (${reason})` : ""}`, url: "/#/teacher/timetable" }); if (t && t.email) await sendNotice({ to: t.email, name: t.name, subject: `Lesson cancelled: ${title}, ${fmt(date)}`, heading: "Lesson cancelled", paragraphs: [`Your ${title} lesson on ${fmt(date)} has been cancelled${reason ? ` (${reason})` : ""}. It won't count towards your hours.`] }); }
       await logAction(payload, "Cancelled a lesson", `${title} on ${date}`);
       return json({ class: cls, families });
     }

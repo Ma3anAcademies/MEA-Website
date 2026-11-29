@@ -166,7 +166,7 @@ Actions.toggleDrawer = t => { const d = $('#drawer'), o = !d.classList.contains(
 Actions.toggleSide = () => { const s = $('#side'), o = !s.classList.contains('open'); s.classList.toggle('open', o); $('#scrim').classList.toggle('open', o); const b = $('.tb .burger'); if (b) b.setAttribute('aria-expanded', o); };
 Actions.skipMain = (t, e) => { e.preventDefault(); const m = $('#main'); if (m) m.focus(); };
 Actions.closeModal = () => closeModal();
-Actions.signOut = () => { if (LIVE_BACKEND) api('logout', { method: 'POST' }); S.session = null; save(); toast('You have been signed out.'); go('/account/sign-in', true); };
+Actions.signOut = async () => { if (LIVE_BACKEND) { await unlinkPushOnSignOut(); api('logout', { method: 'POST' }); } UI.push = null; S.session = null; save(); toast('You have been signed out.'); go('/account/sign-in', true); };
 Actions.acc = t => { const a = document.getElementById(t.getAttribute('aria-controls')), o = t.getAttribute('aria-expanded') !== 'true'; t.setAttribute('aria-expanded', o); a.hidden = !o; };
 Actions.toggleFilters = t => { const b = $('#fbody'), o = !b.classList.contains('open'); b.classList.toggle('open', o); t.setAttribute('aria-expanded', o); };
 

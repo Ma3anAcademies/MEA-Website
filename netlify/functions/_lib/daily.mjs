@@ -20,6 +20,7 @@ import { placeEnded, placeFreed } from "./events.mjs";
 import { notifyParent } from "./notifications.mjs";
 import { sendNotice } from "./email.mjs";
 import { wants, siteUrl } from "./prefs.mjs";
+import { pushTo } from "./push.mjs";
 
 const store = () => getNamedStore("settings");
 const ukToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -54,11 +55,23 @@ export async function runDaily({ force = false } = {}) {
   }
   const remindKey = `reminded:${tomorrow}`, reminded = (await store().get(remindKey, { type: "json" }).catch(() => null)) || {};
   for (const [parentId, lines] of perParent) {
-    if (reminded[parentId] || !(await wants(parentId, "reminders"))) continue;
+    if (reminded[parentId]) continue;
+    await pushTo(parentId, { title: "Lessons tomorrow", body: lines.map((l) => l.replace(/^• /, "").replace(/ — join: .*/, "")).join("; "), url: "/#/my-mea/timetable", tag: "remind-" + tomorrow });
+    reminded[parentId] = true;
+    if (!(await wants(parentId, "reminders"))) continue;
     const p = await getParent(parentId); if (!p) continue;
     await sendNotice({ to: p.email, name: p.name, subject: `Lesson reminder: tomorrow, ${fmt(tomorrow)}`, heading: "Lessons tomorrow", paragraphs: [`A reminder of tomorrow's lessons (${fmt(tomorrow)}, UK time):`, lines.join("\n"), "You'll also find the Join class button in My MEA → Timetable."], button: { label: "Open timetable", link: `${site}/#/my-mea/timetable` } });
-    reminded[parentId] = true; out.reminders++;
+    out.reminders++;
   }
+  // Teachers with the app get a phone reminder of tomorrow's lessons too.
+  const perTeacher = new Map();
+  for (const cls of classes.filter((c) => c.teacherId && c.status === "Running" && c.startDate <= tomorrow && c.endDate >= tomorrow)) {
+    const slots = (cls.days || []).filter((d) => d.d === dow); if (!slots.length || lessonSkipped(tomorrow, cls, prices)) continue;
+    if (!enrolments.some((x) => x.classId === cls.id && x.status === "Active")) continue;
+    const co = courses.find((c) => c.id === cls.courseId);
+    perTeacher.set(cls.teacherId, [...(perTeacher.get(cls.teacherId) || []), ...slots.map((s) => `${co ? co.title : "Class"} ${s.start}`)]);
+  }
+  for (const [tid, lines] of perTeacher) if (!reminded["t:" + tid]) { await pushTo(tid, { title: "Teaching tomorrow", body: lines.join("; "), url: "/#/teacher/timetable", tag: "remind-" + tomorrow }); reminded["t:" + tid] = true; }
   await store().setJSON(remindKey, reminded);
 
   // 3 & 4. Invoice reminders, and releasing unpaid held places.
@@ -78,6 +91,7 @@ export async function runDaily({ force = false } = {}) {
     const p = await getParent(inv.parentId); if (!p) continue;
     const overdue = flag !== "remindedSoon";
     await sendNotice({ to: p.email, name: p.name, subject: overdue ? `Invoice overdue: ${gbp(inv.total)} (${inv.id})` : `Invoice due in 2 days: ${gbp(inv.total)}`, heading: overdue ? "Your invoice is overdue" : "Payment reminder", paragraphs: [overdue ? `Invoice ${inv.id} (${inv.period}) for ${gbp(inv.total)} was due on ${fmt(inv.dueDate)} and is still unpaid.` : `Invoice ${inv.id} (${inv.period}) for ${gbp(inv.total)} is due on ${fmt(inv.dueDate)}.`, overdue ? "Please pay as soon as you can, or contact us if anything's wrong." : "You can pay online in My MEA → Payments."], button: { label: "View and pay", link: `${site}/#/my-mea/payments/invoices/${inv.id}` } });
+    await pushTo(inv.parentId, { title: overdue ? "Invoice overdue" : "Payment due soon", body: `${inv.period}: ${gbp(inv.total)}${overdue ? " is overdue" : " is due " + fmt(inv.dueDate)}.`, url: "/#/my-mea/payments/invoices/" + inv.id });
     await saveInvoice({ ...inv, [flag]: true });
     out.invoiceReminders++;
   }

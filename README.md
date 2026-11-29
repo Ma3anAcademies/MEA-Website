@@ -326,6 +326,14 @@ README.md                    this file
 
 ---
 
+## The MEA app and phone notifications
+
+The site is an installable app (no app store needed). On a phone, parents open meatuition.org.uk and add it to the home screen: iPhone via Safari → Share → Add to Home Screen; Android via Chrome → ⋮ → Install app (My MEA also shows a "Get the MEA app" banner on phones). It opens full-screen with the MEA icon, straight into My MEA, and always shows the latest version of the site.
+
+Phone notifications: each person switches them on per device in Settings → Notifications → Phone notifications (admin: Setup & Integrations). Parents get alerts for messages, lesson reminders, homework, cancelled lessons, invoices and reminders, and enrolment updates; teachers for messages, new students, class changes and tomorrow's lessons; admin and moderators for messages and new requests. Tapping one opens the right page. On iPhone this needs iOS 16.4+ and the Home Screen app. There's nothing to set up: the site's notification keys are created automatically the first time they're needed. (Optional: set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` to use your own.)
+
+Files: `public/manifest.webmanifest`, `public/sw.js`, `public/js/app.js`, `netlify/functions/push.mjs`, `netlify/functions/_lib/push.mjs`.
+
 ## Showing up on Google
 
 The page title, description and business details (in `public/index.html`) name the site "MEA Tuition" at https://meatuition.org.uk, and `public/sitemap.xml` lists it. After the site is live on that address:

@@ -21,7 +21,13 @@ process.env.SESSION_SECRET ??= "test-secret-not-for-production-use-only";
 globalThis.__sentEmails = [];
 globalThis.__stripeSessions = [];
 const realFetch = globalThis.fetch;
+globalThis.__pushes = [];
 globalThis.fetch = async (url, opts) => {
+  // Web Push: endpoints on push.test are captured (body kept as base64) for the tests.
+  if (String(url).startsWith("https://push.test/")) {
+    globalThis.__pushes.push({ url: String(url), headers: opts.headers, body: Buffer.from(opts.body).toString("base64") });
+    return new Response("", { status: String(url).includes("/gone") ? 410 : 201 });
+  }
   if (String(url).startsWith("https://api.resend.com/")) {
     const body = JSON.parse(opts.body);
     globalThis.__sentEmails.push(body);
@@ -97,7 +103,7 @@ for (const f of fs.readdirSync(fnDir).filter((f) => f.endsWith(".mjs"))) {
 }
 console.log("Loaded functions:", [...routes.keys()].join(", "));
 
-const types = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".ico": "image/x-icon", ".txt": "text/plain" };
+const types = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".ico": "image/x-icon", ".txt": "text/plain", ".webmanifest": "application/manifest+json", ".xml": "application/xml" };
 
 http
   .createServer(async (req, res) => {
@@ -113,6 +119,11 @@ http
         res.writeHead(response.status, Object.fromEntries(response.headers));
         res.end(Buffer.from(await response.arrayBuffer()));
       } catch (e) { console.error(e); res.writeHead(500).end(String(e)); }
+      return;
+    }
+    if (url.pathname === "/__test/pushes") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(globalThis.__pushes));
       return;
     }
     if (url.pathname === "/__test/emails") {
