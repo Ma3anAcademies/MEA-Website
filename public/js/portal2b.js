@@ -87,20 +87,23 @@ R('/my-mea/payments', (p, q, u) => {
 }, PR);
 
 /* ---------------- Messages ---------------- */
-function partyName(t, viewer) { return viewer.role === 'parent' ? (userById(t.staffId) || { name: 'MEA' }).name : (userById(t.parentId) || { name: 'Parent' }).name; }
+/* Who wrote a message: the MEA team's replies come from the shared "admin" inbox, which a
+   parent's browser has no account record for — never assume the sender is known locally. */
+function senderName(id, viewer) { if (id === 'admin' || id === 'u_admin') return 'MEA Support Team'; if (viewer && id === viewer.id) return viewer.name; return (userById(id) || { name: 'MEA' }).name; }
+function partyName(t, viewer) { return viewer.role === 'parent' ? (t.staffId === 'admin' ? 'MEA Support Team' : (userById(t.staffId) || { name: 'MEA' }).name) : (userById(t.parentId) || { name: 'Parent' }).name; }
 function msgTime(at) { const d = at.slice(0, 10); return `${relDay(d)} ${fmtTime(at.slice(11, 16))}`; }
 function messagesPane(u, threads, active, base, newHref) {
   const staff = u.role !== 'parent';
   return h`<div class="msgs ${active ? 'has-conv' : ''}"><div class="lst"><div style="padding:12px">${newHref ? h`<a class="btn btn-pink btn-block btn-sm" href="#${newHref}">${ic('plus')}New Message</a>` : ''}</div>${threads.length ? threads.map(t => { const last = t.messages[t.messages.length - 1], un = staff ? t.unreadStaff : t.unreadParent; return h`<a class="th" href="#${base}/${t.id}" ${active && active.id === t.id ? raw('aria-current="true"') : ''} style="text-decoration:none;color:inherit"><b><span>${partyName(t, u)}</span><span class="small muted" style="font-weight:400">${un ? h`<span class="chip chip-pink">New</span>` : ''}</span></b><div class="small strong">${t.subject}</div><span>${last ? last.text : ''}</span></a>`; }) : raw('<p class="muted" style="padding:16px">No messages yet.</p>')}</div>
-    <div class="conv">${active ? h`<div class="hd"><a class="small" href="#${base}" style="display:block">← All messages</a>${active.subject} <span class="muted small" style="font-weight:400">· ${partyName(active, u)}</span></div><div class="bd">${active.messages.map(m => h`<div class="bub ${m.from === u.id ? 'me' : ''}">${m.text}<small>${userById(m.from).name} · ${msgTime(m.at)}</small></div>`)}</div><form data-form="reply" data-id="${active.id}" novalidate><label class="sr" for="f_reply">Reply</label><input class="inp" id="f_reply" name="reply" placeholder="Write a reply…" autocomplete="off"><button class="btn btn-primary" type="submit">${ic('send')}Send</button></form>` : h`<div class="bd" style="align-items:center;justify-content:center;color:var(--muted)">Select a conversation</div>`}</div></div>
+    <div class="conv">${active ? h`<div class="hd"><a class="small" href="#${base}" style="display:block">← All messages</a>${active.subject} <span class="muted small" style="font-weight:400">· ${partyName(active, u)}</span></div><div class="bd">${active.messages.map(m => h`<div class="bub ${m.from === u.id ? 'me' : ''}">${m.text}<small>${senderName(m.from, u)} · ${msgTime(m.at)}</small></div>`)}</div><form data-form="reply" data-id="${active.id}" novalidate><label class="sr" for="f_reply">Reply</label><input class="inp" id="f_reply" name="reply" placeholder="Write a reply…" autocomplete="off"><button class="btn btn-primary" type="submit">${ic('send')}Send</button></form>` : h`<div class="bd" style="align-items:center;justify-content:center;color:var(--muted)">Select a conversation</div>`}</div></div>
     <p class="form-note" style="margin-top:12px">${ic('shield-check')} Messages are between parents and MEA staff or assigned teachers only. Teachers’ personal contact details are never shown.</p>`;
 }
 function nowStamp() { const n = ukNow(); return `${n.date}T${String(Math.floor(n.min / 60)).padStart(2, '0')}:${String(n.min % 60).padStart(2, '0')}`; }
 function openThread(u, id) { const t = S.threads.find(x => x.id === id); if (!t) return null; if (u.role === 'parent' ? t.parentId !== u.id : t.staffId !== u.id) return null; if (u.role === 'parent') t.unreadParent = false; else t.unreadStaff = false; save(); return t; }
 R('/my-mea/messages/new', (p, q, u) => {
-  const en = q.enrolment ? myEnrol(u, q.enrolment) : null, cls = activeEnrolsOf(u).map(e => classById(e.classId)), tids = [...new Set(cls.map(c => c.teacherId))];
-  const adminId = LIVE_BACKEND && u.live ? 'admin' : 'u_admin';
-  const pre = en ? classById(en.classId).teacherId : adminId;
+  const en = q.enrolment ? myEnrol(u, q.enrolment) : null, cls = activeEnrolsOf(u).map(e => classById(e.classId)), tids = [...new Set(cls.map(c => c.teacherId))].filter(t => t && userById(t));
+  const adminId = 'admin';
+  const pre = en && tids.includes(classById(en.classId).teacherId) ? classById(en.classId).teacherId : adminId;
   return { title: 'New message', shell: 'parent', ptitle: 'New Message', psub: 'Send a message to MEA staff or your child’s teacher', body: h`<div class="panel" style="max-width:720px"><form data-form="newMsg" data-enrol="${en ? en.id : ''}" novalidate><div class="stack">
     ${fld({ name: 'to', label: 'To', type: 'select', req: 1, value: pre, options: [[adminId, 'MEA Support Team'], ...tids.map(t => [t, userById(t).name + ' (teacher)'])] })}${fld({ name: 'subject', label: 'Subject', req: 1, value: en ? clsCourse(classById(en.classId)).title : '' })}${fld({ name: 'message', label: 'Message', type: 'textarea', req: 1 })}</div><div class="row" style="margin-top:18px"><button class="btn btn-primary" type="submit">${ic('send')}Send message</button><a class="btn btn-outline" href="#/my-mea/messages">Cancel</a></div></form></div>` };
 }, PR);
@@ -108,7 +111,7 @@ Forms.newMsg = async (f, v) => {
   const u = me(), e = {}; if (!v.subject) e.subject = 'Enter a subject.'; if (!v.message) e.message = 'Write your message.'; if (!showErrors(f, e)) return;
   const en = f.dataset.enrol ? myEnrol(u, f.dataset.enrol) : null;
   let id = uid('th'), live = false;
-  if (LIVE_BACKEND && u.live && v.to !== 'u_admin' && (v.to === 'admin' || (userById(v.to) && userById(v.to).live))) {
+  if (LIVE_BACKEND && u.live && (v.to === 'admin' || (userById(v.to) && userById(v.to).live))) {
     const r = await api('messages', { method: 'POST', body: { staffId: v.to, subject: v.subject, message: v.message, childId: en ? en.childId : '', classId: en ? en.classId : '' } });
     if (!r.ok) { toast((r.data && r.data.error) || 'Could not send — please try again.'); return; }
     id = r.data.thread.id; live = true;
@@ -127,7 +130,7 @@ Forms.reply = async (f, v) => {
 function parentMessages(p, q, u) {
   const list = myThreads(u), active = p.id ? openThread(u, p.id) : (window.innerWidth > 820 && list[0] ? openThread(u, list[0].id) : null);
   return { title: 'Messages', shell: 'parent', ptitle: 'Messages', psub: 'Secure messages with MEA staff and your child’s teachers', body: messagesPane(u, list, active, '/my-mea/messages', '/my-mea/messages/new'),
-    after() { if (LIVE_BACKEND) { liveRefresh(mirrorMyThreads(u)); if (active && active.live) liveRefresh(mirrorThreadMessages(active.id)); } } };
+    after() { if (LIVE_BACKEND) { liveRefresh(refreshThreads(u, p.id)); } } };
 }
 R('/my-mea/messages', parentMessages, PR);
 R('/my-mea/messages/:id', parentMessages, PR);

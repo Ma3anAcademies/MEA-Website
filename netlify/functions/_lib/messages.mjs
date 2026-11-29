@@ -1,14 +1,12 @@
 import crypto from "node:crypto";
-import { getNamedStore } from "./store.mjs";
+import { getNamedStore, listJSON } from "./store.mjs";
 
 const threads = () => getNamedStore("threads");
 const msgs = () => getNamedStore("messages");
 
 export async function listThreadsFor(userId, role) {
   const prefix = role === "parent" ? "p:" : "s:";
-  const { blobs } = await threads().list({ prefix: `${prefix}${userId}:` });
-  const out = [];
-  for (const b of blobs) { const v = await threads().get(b.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+  const out = await listJSON(threads(), `${prefix}${userId}:`);
   return out;
 }
 export async function getThread(id) { return threads().get(`t:${id}`, { type: "json" }).catch(() => null); }
@@ -25,9 +23,7 @@ export async function createThread(parentId, staffId, subject, childId, classId)
 }
 
 export async function listMessages(threadId) {
-  const { blobs } = await msgs().list({ prefix: `m:${threadId}:` });
-  const out = [];
-  for (const b of blobs) { const v = await msgs().get(b.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+  const out = await listJSON(msgs(), `m:${threadId}:`);
   return out.sort((a, b) => a.at - b.at);
 }
 
@@ -49,4 +45,17 @@ export async function markRead(threadId, asParent) {
   const updated = { ...th, unreadParent: asParent ? false : th.unreadParent, unreadStaff: asParent ? th.unreadStaff : false };
   await threads().setJSON(`t:${threadId}`, updated);
   return { thread: updated };
+}
+
+/** Removes every conversation (and its messages) a parent has — used when an account is deleted. */
+export async function deleteThreadsForParent(parentId) {
+  const rows = await listThreadsFor(parentId, "parent");
+  for (const row of rows) {
+    const th = await getThread(row.id);
+    const ms = await msgs().list({ prefix: `m:${row.id}:` });
+    await Promise.all(ms.blobs.map((b) => msgs().delete(b.key)));
+    await threads().delete(`t:${row.id}`);
+    await threads().delete(`p:${parentId}:${row.id}`);
+    if (th) await threads().delete(`s:${th.staffId}:${row.id}`);
+  }
 }

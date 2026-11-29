@@ -38,6 +38,8 @@ async function detectBackend() {
 function mirrorSignedInUser(u) {
   let local = S.users.find(x => x.id === u.id);
   const extra = u.role === 'teacher' ? { subjects: u.subjects || '', levels: u.levels || '', boards: u.boards || '', qual: u.qual || '', bio: u.bio || '', publish: !!u.publish } : {};
+  // Moderators sign in as admin, limited to the areas in `perms` (the main admin has no limits).
+  if (u.role === 'admin') { extra.mod = !!u.mod; extra.perms = u.mod ? (u.perms || []) : null; }
   if (!local) { local = { id: u.id, role: u.role, name: u.name, email: u.email || '', phone: u.phone || '', verified: true, notify: { email: true, messages: true, reminders: true, announcements: true }, created: todayISO(), live: true, ...extra }; S.users.push(local); }
   else Object.assign(local, { name: u.name, email: u.email || local.email, phone: u.phone || local.phone, live: true, ...extra });
   S.session = local.id; save();
@@ -81,7 +83,7 @@ async function mirrorPricing() {
   const r = await api('pricing');
   if (!r.ok || !r.data.pricing) return;
   const p = r.data.pricing, patch = { levelPrices: p.levelPrices || {} };
-  ['multiCourseLessons', 'multiCourseDiscount', 'siblingDiscount'].forEach(k => { if (p[k] != null) patch[k] = p[k]; });
+  ['multiCourseLessons', 'multiCourseDiscount', 'siblingDiscount', 'o2oSlots', 'lessonLength', 'minStudents', 'billingMonthStart', 'wageMonthStart'].forEach(k => { if (p[k] != null) patch[k] = p[k]; });
   S.settings = { ...S.settings, ...patch }; applySiteSettings(); save();
 }
 /** One-to-one lesson requests: a parent's own, or all of them for admin. */
@@ -92,8 +94,7 @@ async function mirrorO2O() {
   save();
 }
 async function syncCatalog(user) {
-  if (user) await mirrorPricing();
-  let [co, cl] = await Promise.all([api('courses'), api('classes')]);
+  let [co, cl] = await Promise.all([api('courses'), api('classes'), user ? mirrorPricing() : null]);
   if (!co.ok || !cl.ok) return;
   if (!co.data.courses.length && !cl.data.classes.length && user && user.role === 'admin') {
     // Courses first (classes reference them), each stage run in parallel rather than
@@ -109,6 +110,8 @@ async function syncCatalog(user) {
   // course pages and to any signed-in family, not just admin, so every visitor needs
   // to know about them — not only the admin session that manages them.
   const t = await api('teachers');
+  // Sample (demo) teachers are gone, so anything not on the real list is dropped here too.
+  if (t.ok) { const real = new Set(t.data.teachers.map(x => x.id)); S.users = S.users.filter(x => x.role !== 'teacher' || real.has(x.id) || x.id === S.session); }
   if (t.ok) S.users = mergeAdditive(S.users, t.data.teachers, x => ({ id: x.id, role: 'teacher', name: x.name, email: x.email || '', subjects: x.subjects || '', levels: x.levels || '', boards: x.boards || '', qual: x.qual || '', bio: x.bio || '', publish: !!x.publish, notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(x.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
   save();
 }
@@ -152,10 +155,24 @@ async function mirrorDirectory(user) {
   if (!user || user.role !== 'admin') return;
   const r = await api('admin-directory');
   if (!r.ok) return;
+  // Accounts deleted elsewhere disappear here too (the admin's own record always stays).
+  const realP = new Set(r.data.parents.map(p => p.id));
+  S.users = S.users.filter(x => x.role !== 'parent' || !x.live || realP.has(x.id));
   S.users = mergeAdditive(S.users, r.data.parents, p => ({ id: p.id, role: 'parent', name: p.name, email: p.email || '', phone: p.phone || '', verified: true, notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(p.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
-  S.users = mergeAdditive(S.users, r.data.teachers || [], t => ({ id: t.id, role: 'teacher', name: t.name, email: t.email || '', subjects: t.subjects || '', levels: t.levels || '', boards: t.boards || '', qual: t.qual || '', bio: t.bio || '', publish: !!t.publish, notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(t.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
+  S.users = mergeAdditive(S.users, r.data.teachers || [], t => ({ id: t.id, role: 'teacher', name: t.name, email: t.email || '', subjects: t.subjects || '', levels: t.levels || '', qual: t.qual || '', bio: t.bio || '', publish: !!t.publish, ...(t.hourlyRate != null ? { hourlyRate: +t.hourlyRate || 0 } : {}), notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(t.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
   S.children = mergeLive(S.children, r.data.children, c => ({ id: c.id, parentId: c.parentId, first: c.first, last: c.last, sys: c.sys, stage: c.stage, dob: c.dob || '', school: c.school || '', status: c.status || 'Active', live: true }));
   save();
+}
+
+/** Everything a signed-in account needs, fetched at the same time rather than one
+    request after another (sign-in used to wait for about ten requests in a row). */
+async function syncForUser(user) {
+  const tasks = [syncCatalog(user), mirrorEnrolments(user)];
+  if (user.role === 'parent') tasks.push(mirrorChildrenFromServer(user.id), mirrorMyInvoices());
+  if (user.role === 'teacher') tasks.push(mirrorMyStudents());
+  if (user.role === 'admin') tasks.push(mirrorEnquiries(user), mirrorDirectory(user), mirrorAllInvoices(user));
+  await Promise.all(tasks);
+  if (user.role === 'parent') await mirrorAllMyHomework(user.id); // needs the classes and enrolments above
 }
 
 /** Re-fetches something and re-renders once it resolves — but only if the person
@@ -217,6 +234,15 @@ async function mirrorMyThreads(user) {
   if (!r.ok) return;
   S.threads = mergeLive(S.threads, r.data.threads, t => ({ id: t.id, parentId: t.parentId, staffId: t.staffId, subject: t.subject, childId: t.childId, classId: t.classId, unreadParent: t.unreadParent, unreadStaff: t.unreadStaff, messages: (S.threads.find(x => x.id === t.id) || {}).messages || [], live: true }));
   save();
+}
+/** Loads the conversation list, then the open conversation's messages. Works even when the
+    page was opened straight from a link (e.g. the button in a new-message email) before the
+    list had arrived — previously that showed the conversation with no messages in it. */
+async function refreshThreads(u, openId) {
+  await mirrorMyThreads(u);
+  const list = myThreads(u), id = openId || (window.innerWidth > 820 && list[0] ? list[0].id : '');
+  const th = id && S.threads.find(t => t.id === id);
+  if (th && th.live) { await mirrorThreadMessages(id); if (openId || id) openThread(u, id); }
 }
 async function mirrorThreadMessages(threadId) {
   const r = await api('messages?thread=' + encodeURIComponent(threadId));

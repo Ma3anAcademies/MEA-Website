@@ -1,14 +1,12 @@
 import crypto from "node:crypto";
-import { getNamedStore } from "./store.mjs";
+import { getNamedStore, listJSON } from "./store.mjs";
 import { getClass } from "./classes.mjs";
 
 const store = () => getNamedStore("enrolments");
 const OCCUPY = new Set(["Active", "Pending Confirmation", "Awaiting Payment"]);
 
 export async function listEnrolments() {
-  const { blobs } = await store().list({ prefix: "en:" });
-  const out = [];
-  for (const b of blobs) { const v = await store().get(b.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+  const out = await listJSON(store(), "en:");
   return out;
 }
 export async function getEnrolment(id) { return store().get(`en:${id}`, { type: "json" }).catch(() => null); }
@@ -93,6 +91,13 @@ export async function markCustomBilled(id) {
   if (!existing) return;
   await store().setJSON(`en:${id}`, { ...existing, customBilled: true });
 }
+/** Records billing facts on an enrolment (first invoice sent, free lesson used). */
+export async function setEnrolmentFlags(id, flags) {
+  const existing = await getEnrolment(id);
+  if (!existing) return;
+  await store().setJSON(`en:${id}`, { ...existing, ...flags });
+}
+export async function deleteEnrolment(id) { await store().delete(`en:${id}`); }
 export async function moveEnrolment(id, classId) {
   const existing = await getEnrolment(id);
   if (!existing) return { error: "That enrolment wasn't found." };

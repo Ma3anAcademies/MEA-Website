@@ -64,3 +64,16 @@ function realStore(name) {
 export function getNamedStore(name) {
   return process.env.USE_MEMORY_STORE === "1" ? memoryStore(name) : realStore(name);
 }
+
+/** Lists every JSON record under a prefix, reading them in parallel (a few at a
+    time) instead of one after another — with dozens of records, one-by-one reads
+    were the main reason pages and sign-in felt slow. `keep` optionally filters keys. */
+export async function listJSON(st, prefix, keep) {
+  const { blobs } = await st.list({ prefix });
+  const keys = blobs.map((b) => b.key).filter((k) => !keep || keep(k));
+  const out = new Array(keys.length);
+  let next = 0;
+  const worker = async () => { while (next < keys.length) { const i = next++; out[i] = await st.get(keys[i], { type: "json" }).catch(() => null); } };
+  await Promise.all(Array.from({ length: Math.min(24, keys.length) }, worker));
+  return out.filter(Boolean);
+}

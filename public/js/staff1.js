@@ -3,7 +3,9 @@
    MEA – teacher portal
    ===================================================================== */
 const TR = { role: ['teacher'] };
-const myClasses = u => S.classes.filter(c => c.teacherId === u.id);
+/* A teacher sees a group class only once enough students have enrolled (admin sets the
+   minimum in Admin → Classes → Lesson settings); one-to-one lessons always show. */
+const myClasses = u => S.classes.filter(c => c.teacherId === u.id && teacherCanSee(c));
 const classStudents = cl => S.enrolments.filter(e => e.classId === cl.id && e.status === 'Active').map(e => childById(e.childId)).filter(Boolean).sort((a, b) => a.first.localeCompare(b.first));
 function notifyClassParents(cl, type, text, route) {
   const seen = new Set();
@@ -21,19 +23,17 @@ R('/teacher', (p, q, u) => {
   sess.sort((a, b) => (a.s.date + a.s.start).localeCompare(b.s.date + b.s.start));
   const todayS = sess.filter(x => x.s.date === now.date), show = todayS.length ? todayS : sess.slice(0, 5);
   const students = new Set(); cls.forEach(cl => classStudents(cl).forEach(k => students.add(k.id)));
-  const toMark = S.submissions.filter(s => s.score == null && S.homework.find(x => x.id === s.hwId && ids.has(x.classId)));
   const tasks = [];
-  cls.forEach(cl => { const n = toMark.filter(s => S.homework.find(x => x.id === s.hwId).classId === cl.id).length; if (n) tasks.push({ t: `Mark ${clsCourse(cl).title} homework (${n})`, d: 'Due soon', href: '/teacher/assignments?class=' + cl.id }); });
   cls.forEach(cl => { const w = weekOf(now.date); if (!S.resources.some(r => r.classId === cl.id && r.week === w + 1)) tasks.push({ t: `Upload Week ${w + 1} resources: ${clsCourse(cl).title}`, d: 'This week', href: '/teacher/resources?class=' + cl.id }); });
   const ann = S.announcements.filter(a => a.scope === 'staff').sort((a, b) => b.date.localeCompare(a.date));
   const tile = (icon, col, n, l, s) => h`<div class="sum"><span class="ico c-${col} round">${ic(icon)}</span><div><div class="val">${n}</div><div class="lab"><strong>${l}</strong> ${s}</div></div></div>`;
   return {
     title: 'Teacher dashboard', shell: 'teacher', ptitle: `Welcome back, ${u.name}`, psub: 'Here’s an overview of your classes, students and upcoming activities.', body: h`
-    <div class="sumcards">${tile('graduation-cap', 'blue', cls.length, 'Classes', 'this term')}${tile('users', 'green', students.size, 'Students', 'total')}${tile('clipboard-list', 'yellow', toMark.length, 'Assignments', 'to mark')}${tile('calendar', 'pink', todayS.length, 'Classes', 'today')}</div>
+    <div class="sumcards">${tile('calendar', 'pink', todayS.length, 'Classes', 'today')}${tile('graduation-cap', 'blue', cls.length, 'Classes', 'this term')}${tile('users', 'green', students.size, 'Students', 'total')}</div>
     <div class="cols-2"><div class="stack"><section class="panel"><h2><span class="l">${ic('calendar')}${todayS.length ? 'Today’s classes' : 'Upcoming classes'}</span><a href="#/teacher/timetable">View Full Timetable</a></h2>
       ${show.length ? tableHTML(['When', 'Class', 'Subject', 'Level', 'Students', ''], show.map(x => h`<tr>${td('When', h`${relDay(x.s.date)}<br><span class="small muted">${fmtRange(x.s.start, x.s.end)}</span>`)}${td('Class', x.co.title)}${td('Subject', subj(x.co.subject).name)}${td('Level', levelName(x.co.level))}${td('Students', classStudents(x.cl).length)}${td('', x.cl.meetingUrl ? h`<a class="btn btn-outline btn-sm" href="${x.cl.meetingUrl}" target="_blank" rel="noopener noreferrer">${ic('video')}Join Class<span class="sr"> (opens in a new tab)</span></a>` : h`<a class="btn btn-outline btn-sm" href="#/teacher/classes/${x.cl.id}">Open class</a>`, 'act')}</tr>`), { plain: true }) : emptyState({ icon: 'calendar', title: 'No upcoming classes', text: 'Your scheduled classes will appear here.' })}</section>
       <section class="panel"><h2><span class="l">${ic('zap')}Quick actions</span></h2><div class="qa"><a href="#/teacher/attendance">${ic('check-square')}Take Attendance</a><a href="#/teacher/resources">${ic('upload')}Upload Resource</a><a href="#/teacher/assignments">${ic('clipboard-list')}Create Assignment</a><a href="#/teacher/announcements">${ic('megaphone')}Post Announcement</a><a href="#/teacher/timetable">${ic('calendar')}View Timetable</a></div></section></div>
-    <div class="stack"><section class="panel"><h2><span class="l">${ic('megaphone')}Announcements</span></h2>${ann.length ? h`<div class="list">${ann.map(a => h`<div class="li"><div class="grow"><div class="t">${a.title}</div><div class="s">${a.body}</div></div><div class="w small">${fmtDate(a.date, 'dm')}</div></div>`)}</div>` : ''}</section>
+    <div class="stack"><section class="panel"><h2><span class="l">${ic('megaphone')}Announcements</span></h2>${ann.length ? h`<div class="list">${ann.map(a => h`<div class="li"><div class="grow"><div class="t">${a.title}</div><div class="s">${a.body}</div></div><div class="w small">${fmtDate(a.date, 'dm')}</div></div>`)}</div>` : raw('<p class="muted">No announcements yet.</p>')}</section>
       <section class="panel"><h2><span class="l">${ic('check-square')}My tasks</span></h2>${tasks.length ? h`<div class="list">${tasks.slice(0, 6).map(t => h`<a class="li" href="#${t.href}" style="text-decoration:none;color:inherit"><div class="grow"><div class="t">${t.t}</div></div>${chip(t.d, 'chip-pink')}</a>`)}</div>` : raw('<p class="muted">Nothing outstanding.</p>')}</section></div></div>`
   };
 }, TR);
@@ -80,7 +80,7 @@ function classTab(u, cl, tab, base) {
 }
 Changes.tSession = el => { UI.tsession = el.value; render({ keepScroll: true }); };
 R('/teacher/classes/:id', (p, q, u) => {
-  const cl = classById(p.id); if (!cl || cl.teacherId !== u.id) return notFoundView();
+  const cl = classById(p.id); if (!cl || cl.teacherId !== u.id || !teacherCanSee(cl)) return notFoundView();
   const co = clsCourse(cl), tab = q.tab || 'students', tabs = [['students', 'Students'], ['attendance', 'Attendance'], ['resources', 'Resources'], ['homework', 'Homework'], ['announcements', 'Announcements']];
   return { title: co.title, shell: 'teacher', ptitle: co.title, psub: `${schedText(cl).short} · ${cl.term}`, body: h`<p><a href="#/teacher/classes">← My Classes</a></p><div class="row" style="margin-bottom:16px">${chip(plural(classStudents(cl).length, 'student') + ' of ' + cl.capacity, 'chip-blue', 'users')}${chip(levelName(co.level), 'chip-grey')}${co.board ? chip(co.board, 'chip-grey') : ''}</div><div class="tabs" role="navigation">${tabs.map(([id, l]) => h`<a href="#/teacher/classes/${cl.id}${qs({ tab: id })}" ${tab === id ? raw('aria-current="page"') : ''}>${l}</a>`)}</div>${classTab(u, cl, tab)}`, after() { if (LIVE_BACKEND && cl.live) { liveRefresh(mirrorMyStudents()); liveRefresh(mirrorEnrolments(u)); if (tab === 'resources') liveRefresh(mirrorResourcesForClass(cl.id)); if (tab === 'homework') liveRefresh(mirrorHomeworkForClass(cl.id)); if (tab === 'attendance' && UI.tsession) { const s = sessionById(UI.tsession); if (s) liveRefresh(mirrorAttendanceForSession(cl.id, s.date)); } } } };
 }, TR);
@@ -97,8 +97,8 @@ R('/teacher/assignments/:id', (p, q, u) => {
   const studs = classStudents(cl);
   return { title: hw.title, shell: 'teacher', ptitle: hw.title, psub: `${clsCourse(cl).title} · due ${fmtDate(hw.due, 'dmy')}`, body: h`<p><a href="#/teacher/classes/${cl.id}?tab=homework">← Back to class</a></p><div class="stack">${studs.map(k => { const s = subFor(hw.id, k.id); return h`<div class="panel"><div class="row between"><div><strong>${k.first} ${k.last}</strong><div class="small muted">${raw(s ? 'Submitted ' + fmtDate(s.submittedAt.slice(0, 10), 'dm') + ' · ' + (s.fileUrl ? `<a href="${esc(s.fileUrl)}" target="_blank" rel="noopener">${esc(s.fileName)}</a>` : esc(s.fileName)) : 'Not submitted')}</div></div>${s ? statusChip(s.score != null ? 'Marked' : 'Submitted') : statusChip('To do')}</div>${s ? h`<form data-form="markHw" data-sub="${s.id}" data-class="${cl.id}" data-hw="${hw.id}" data-child="${k.id}" data-live="${s.live ? '1' : ''}" class="form-grid" style="margin-top:12px" novalidate>${fld({ name: 'score', label: 'Score (out of 10)', type: 'number', value: s.score ?? '', attrs: 'min="0" max="10" step="1"' })}${fld({ name: 'feedback', label: 'Feedback for the family', value: s.feedback || '' })}<div><button class="btn btn-primary btn-sm" type="submit">Save mark</button></div></form>` : ''}</div>`; })}</div>`, after() { if (LIVE_BACKEND) { liveRefresh(mirrorMyStudents()); liveRefresh(mirrorEnrolments(u)); liveRefresh(mirrorSubmissionsForHomework(cl.id, hw.id)); } } };
 }, TR);
-R('/teacher/messages', (p, q, u) => { const list = myThreads(u), a = window.innerWidth > 820 && list[0] ? openThread(u, list[0].id) : null; return { title: 'Messages', shell: 'teacher', ptitle: 'Messages', picon: 'message-square', psub: 'Messages from parents of your students', body: messagesPane(u, list, a, '/teacher/messages', ''), after() { if (LIVE_BACKEND) { liveRefresh(mirrorMyThreads(u)); if (a && a.live) liveRefresh(mirrorThreadMessages(a.id)); } } }; }, TR);
-R('/teacher/messages/:id', (p, q, u) => { const list = myThreads(u), a = openThread(u, p.id); return { title: 'Messages', shell: 'teacher', ptitle: 'Messages', picon: 'message-square', psub: 'Messages from parents of your students', body: messagesPane(u, list, a, '/teacher/messages', ''), after() { if (LIVE_BACKEND) { liveRefresh(mirrorMyThreads(u)); if (a && a.live) liveRefresh(mirrorThreadMessages(a.id)); } } }; }, TR);
+R('/teacher/messages', (p, q, u) => { const list = myThreads(u), a = window.innerWidth > 820 && list[0] ? openThread(u, list[0].id) : null; return { title: 'Messages', shell: 'teacher', ptitle: 'Messages', picon: 'message-square', psub: 'Messages from parents of your students', body: messagesPane(u, list, a, '/teacher/messages', ''), after() { if (LIVE_BACKEND) { liveRefresh(refreshThreads(u, p.id)); } } }; }, TR);
+R('/teacher/messages/:id', (p, q, u) => { const list = myThreads(u), a = openThread(u, p.id); return { title: 'Messages', shell: 'teacher', ptitle: 'Messages', picon: 'message-square', psub: 'Messages from parents of your students', body: messagesPane(u, list, a, '/teacher/messages', ''), after() { if (LIVE_BACKEND) { liveRefresh(refreshThreads(u, p.id)); } } }; }, TR);
 R('/teacher/settings', settingsView('/teacher/settings', 'teacher'), TR);
 
 Forms.attend = async (f, v) => {

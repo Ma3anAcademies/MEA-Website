@@ -48,13 +48,19 @@ export async function sendPasswordResetEmail(to, name, link) {
   });
 }
 
-export async function sendNewMessageEmail(to, name, fromName, link) {
+const escHtml = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/** "You have a new message" — includes the message itself, and the button opens that
+    conversation directly (after signing in, if they aren't already). */
+export async function sendNewMessageEmail(to, name, fromName, link, { subject, text } = {}) {
+  const body = String(text || "").slice(0, 3000);
   return send({
-    to, subject: "You have a new message on MEA",
+    to, subject: `New message from ${fromName}${subject ? ": " + subject : ""}`.slice(0, 150),
     html: wrap("New message", `
-      <p>Hi ${name},</p>
-      <p>You have a new message from <strong>${fromName}</strong> in My MEA.</p>
-      <p style="margin:24px 0"><a href="${link}" style="background:#0672AB;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">Read the message</a></p>
-      <p style="color:#5A6E85;font-size:13px">For privacy, the message itself is only shown after you sign in. You can turn these emails off in Settings &gt; Notifications.</p>`),
+      <p>Hi ${escHtml(name)},</p>
+      <p>You have a new message from <strong>${escHtml(fromName)}</strong>${subject ? ` about <strong>${escHtml(subject)}</strong>` : ""}:</p>
+      ${body ? `<div style="border-left:4px solid #0672AB;background:#F3F7FB;padding:12px 16px;margin:16px 0;white-space:pre-wrap;color:#1B2B3A">${escHtml(body)}</div>` : ""}
+      <p style="margin:24px 0"><a href="${link}" style="background:#0672AB;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">Open in Messages</a></p>
+      <p style="color:#5A6E85;font-size:13px">Please reply in My MEA rather than to this email. You can turn these emails off in Settings &gt; Notifications.</p>`),
   });
 }

@@ -1,4 +1,4 @@
-import { readToken } from "./_lib/auth.mjs";
+import { readToken, adminCan } from "./_lib/auth.mjs";
 import { listEnquiries, addEnquiry, setEnquiryStatus } from "./_lib/enquiries.mjs";
 import { clientIp, allowAction, tooMany } from "./_lib/ratelimit.mjs";
 import { json, err } from "./_lib/http.mjs";
@@ -17,6 +17,7 @@ export default async (req, context) => {
   // Reading or updating the enquiry list is for admin only (the Support Queue).
   const payload = readToken(req);
   if (!payload || payload.role !== "admin") return err(401, "Admin sign-in required.");
+  if (!(await adminCan(payload, "support"))) return err(403, "Your account doesn't have access to this area.");
 
   if (req.method === "GET") {
     const enquiries = await listEnquiries();

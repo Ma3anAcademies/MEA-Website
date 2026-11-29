@@ -350,6 +350,28 @@ A floating "Help" chat on the public site and parent portal (hidden for admin/te
 
 ## Message notification emails
 
-When someone receives a new message in My MEA (parent, teacher or admin), they get a short email saying so (it never contains the message text; they sign in to read it). It needs the Resend setup above. Rules: at most one email per conversation per 10 minutes, and parents/teachers can switch it off in Settings > Notifications > Messages.
+When someone receives a new message in My MEA (parent, teacher or admin), they get an email showing who it's from and the message itself, with an "Open in Messages" button that opens that exact conversation (via sign-in first if they're signed out). It needs the Resend setup above. Parents and teachers can switch it off in Settings > Notifications > Messages.
 
-For the admin to get these, add a Netlify environment variable `ADMIN_NOTIFY_EMAIL` (the address MEA staff read, e.g. `info@meatuition.org.uk`).
+For the admin to get these, add a Netlify environment variable `ADMIN_NOTIFY_EMAIL` (the address MEA staff read, e.g. `info@meatuition.org.uk`). Moderators with the "Support queue & parent messages" permission also get them, at their own login email. Optional: `SITE_URL` (e.g. `https://meatuition.org.uk`) fixes the address used in email links.
+
+## Moderators (Admin → Moderators)
+
+The main admin login (`ADMIN_USERNAME` / `ADMIN_PASSWORD`) can create moderator accounts for staff: each has its own email and password and only the admin areas you tick (enrolments, classes, courses & prices, teachers, wages, parents & children, invoices, resources, announcements, content, support, reports, setup). Moderators sign in on the normal sign-in page. Only the main admin can manage moderators. Changing a moderator's permissions or password signs them out so the change applies straight away. Use an email that isn't also a parent or teacher account.
+
+## Classes, one-to-one times and lesson length (Admin → Classes)
+
+- **Classes** tab: edit any class's teacher, days, start time and length. Classes still pointing at the old sample teachers show a "Clear sample teachers" button.
+- **Lesson settings** tab: the length of group and one-to-one lessons ("Apply" changes every existing lesson of that type at once), and the minimum number of students before a group class appears to its teacher (default 2; one-to-one lessons always appear).
+- **One-to-one times** tab: tick which weekly times (any day including Saturday, any hour) families can choose on the one-to-one request form.
+
+## Teachers and wages (Admin → Teachers)
+
+Teachers have multiple subjects and levels (tick boxes). "Add lesson" creates a class for that teacher directly. The **Wages** tab adds up each teacher's hours from the timetable (finished lessons in the pay month, not counting hidden or paused classes) × their hourly pay, which you set there. The day the pay month starts is set on the same tab; the day the families' billing month starts is set in Invoices & Payments.
+
+## First lesson free
+
+A child's first lesson with each teacher is free. One lesson's fee comes off the first invoice for that class automatically (the "first payment" invoice when a request is accepted, or the next monthly invoice for a student you add directly). It's given once per child per teacher; students who were already enrolled before this feature went live (29 Nov 2026) aren't treated as new.
+
+## Deleting accounts
+
+Admin → Parents & Children: delete a parent account (removes their children, class places, one-to-one requests, messages and unpaid invoices; paid invoices are kept as records) or remove a single child. Teachers are removed from Admin → Teachers (their classes are kept, unassigned).

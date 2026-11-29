@@ -203,8 +203,7 @@ R('/account/sign-in', (p, q, u) => {
     ${fld({ name: 'email', label: 'Email address', type: 'email', req: 1, auto: 'username' })}${fld({ name: 'password', label: 'Password', type: 'password', req: 1, auto: 'current-password' })}
     <div class="row between"><a class="small" href="#/account/password-reset">Forgot password?</a></div>
     <button class="btn btn-primary btn-block" type="submit">Sign In</button></form>
-  <p style="margin-top:18px">New to MEA? <a href="#/account/create${qs({ return: safeReturn(q.return) })}"><strong>Create a parent account</strong></a></p>
-  <div class="demo-box"><strong>Preview: try the demo accounts</strong><p class="small muted mb0">Password for all demo accounts: <code>demo1234</code></p><div class="row"><button class="btn btn-outline btn-sm" data-act="demoIn" data-role="parent">Parent</button><button class="btn btn-outline btn-sm" data-act="demoIn" data-role="teacher">Teacher</button><button class="btn btn-outline btn-sm" data-act="demoIn" data-role="admin">Admin</button></div></div>`);
+  <p style="margin-top:18px">New to MEA? <a href="#/account/create${qs({ return: safeReturn(q.return) })}"><strong>Create a parent account</strong></a></p>`);
 });
 function signInUser(user, ret) { S.session = user.id; save(); toast(`Welcome back, ${user.name.split(' ')[0]}.`); go(safeReturn(ret) || (user.role === 'parent' && !childrenOf(user.id).length ? '/my-mea/children/add?first=1' : homeFor(user)), true); }
 Forms.signin = async (f, v) => {
@@ -225,11 +224,7 @@ Forms.signin = async (f, v) => {
         restore(); showErrors(f, { password: (r.data && r.data.error) || 'That email and password do not match. Check them and try again, or reset your password.' }); return;
       }
       const user = mirrorSignedInUser(r.data.user);
-      if (user.role === 'parent') await mirrorChildrenFromServer(user.id);
-      if (user.role === 'teacher') await mirrorMyStudents();
-      await syncCatalog(user); await mirrorEnrolments(user); await mirrorEnquiries(user); await mirrorDirectory(user); await mirrorAllInvoices(user);
-      if (user.role === 'parent') await mirrorAllMyHomework(user.id);
-      if (user.role === 'parent') await mirrorMyInvoices();
+      await syncForUser(user);
       signInUser(user, v.return);
       return;
     }
@@ -241,7 +236,6 @@ Forms.signin = async (f, v) => {
     restore(); showErrors(f, { password: 'Something went wrong signing you in. Please try again.' });
   }
 };
-Actions.demoIn = t => { const u = S.users.find(x => x.role === t.dataset.role && (t.dataset.role !== 'teacher' || x.id === 't_aisha') && !x.synthetic); signInUser(u, Q.return); };
 R('/account/create', (p, q, u) => {
   if (u) return { redirect: homeFor(u) };
   return authLayout('Create your parent account', 'It takes a few minutes. You will add your children after your account is created.', h`

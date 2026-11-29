@@ -40,12 +40,13 @@ const hh = n => String(n).padStart(2, '0') + ':00';
 function nextOnOrAfter(iso, dow) { let d = iso; for (let i = 0; i < 7 && new Date(d + 'T12:00:00Z').getUTCDay() !== dow; i++) d = isoAdd(d, 1); return d; }
 Actions.o2oArrange = t => {
   const x = (S.o2o || []).find(r => r.id === t.dataset.id), k = x && childById(x.childId); if (!x || !k) return;
-  const allT = S.users.filter(u => u.role === 'teacher'), teachers = LIVE_BACKEND && allT.some(u => u.live) ? allT.filter(u => u.live) : allT, mine = tt => (String(tt.subjects || '').toLowerCase().includes(subj(x.subject).name.toLowerCase().slice(0, 5)) ? 0 : 1);
+  const teachers = realTeachers(), mine = tt => (String(tt.subjects || '').toLowerCase().includes(subj(x.subject).name.toLowerCase().slice(0, 5)) ? 0 : 1);
+  if (!teachers.length) { toast('Add a teacher in Admin → Teachers first.'); return; }
   teachers.sort((a, b) => mine(a) - mine(b) || a.name.localeCompare(b.name));
   openModal({ title: `Arrange ${subj(x.subject).name} for ${k.first}`, body: h`<p class="small muted">${pname(k.parentId)} is free: ${o2oSummary(x.slots)}. Pick a teacher and one of these times; it becomes a normal lesson and a first-payment invoice is sent.</p>
   <form data-form="o2oArrangeGo" data-id="${x.id}" novalidate><div class="form-grid">
     ${fld({ name: 'teacher', label: 'Teacher', type: 'select', req: 1, options: teachers.map(tt => [tt.id, tt.name + (mine(tt) === 0 ? ' (teaches this subject)' : '')]), full: 1 })}
-    ${fld({ name: 'slot', label: 'Lesson time (weekly)', type: 'select', req: 1, options: x.slots.map(s => { const [d, hr] = s.split('-').map(Number); return [s, `${DAYS[d]} ${o2oHourLabel(hr)}`]; }), full: 1 })}
+    ${fld({ name: 'slot', label: `Lesson time (weekly, ${o2oLen()} minutes)`, type: 'select', req: 1, options: x.slots.map(s => { const [d, hr] = s.split('-').map(Number); return [s, `${DAYS[d]} ${o2oHourLabel(hr)}`]; }), full: 1 })}
     ${fld({ name: 'from', label: 'First lesson on or after', type: 'date', req: 1, value: isoAdd(todayISO(), 1) })}${fld({ name: 'until', label: 'Last lesson on or before', type: 'date', req: 1, value: S.term.end > todayISO() ? S.term.end : isoAdd(todayISO(), 84) })}
     ${fld({ name: 'fee', label: 'Fee (£/lesson)', type: 'number', req: 1, value: x.pricePerLesson != null ? x.pricePerLesson : levelPrice(x.level, 'one2one'), attrs: 'min="0" step="0.5"' })}${fld({ name: 'meeting', label: 'Meeting link (optional)', type: 'url', ph: 'https://…' })}
     ${fld({ name: 'note', label: 'Note for the parent (optional)', type: 'textarea', rows: 2, full: 1 })}</div>
@@ -55,7 +56,7 @@ Forms.o2oArrangeGo = async (f, v) => {
   const x = (S.o2o || []).find(r => r.id === f.dataset.id), k = x && childById(x.childId); if (!x || !k) return;
   const e = {}; if (!v.teacher) e.teacher = 'Choose a teacher.'; if (!v.slot) e.slot = 'Choose a time.'; if (!v.from) e.from = 'Choose a start date.'; if (!v.until || v.until < v.from) e.until = 'Choose an end date after the start.'; if (v.fee === '' || +v.fee < 0) e.fee = 'Enter a fee.';
   if (v.meeting && !/^https:\/\//i.test(v.meeting)) e.meeting = 'Enter a full link starting with https://'; if (!showErrors(f, e)) return;
-  const [d, hr] = v.slot.split('-').map(Number), start = hh(hr), end = hh(hr + 1);
+  const [d, hr] = v.slot.split('-').map(Number), start = hh(hr), end = hhmm(Math.min(hr * 60 + o2oLen(), 23 * 60 + 59));
   const clash = S.classes.find(c => c.teacherId === v.teacher && c.status === 'Running' && (c.days || []).some(dd => dd.d === d && dd.start < end && dd.end > start) && c.startDate <= v.until && c.endDate >= v.from);
   if (clash) { toast(`${pname(v.teacher)} already teaches ${clsCourse(clash).title} at that time. Choose another teacher or time.`); return; }
   const lv = levelInfo(x.level), sys = lv ? lv.sys : k.sys;
@@ -69,7 +70,7 @@ Forms.o2oArrangeGo = async (f, v) => {
   }
   const first = nextOnOrAfter(v.from, d);
   if (first > v.until) { toast('There is no lesson on that day between those dates.'); return; }
-  const cls = { id: uid('cl'), courseId: co.id, teacherId: v.teacher, days: [{ d, start, end }], term: S.term.name, startDate: first, endDate: v.until, capacity: 1, meetingUrl: v.meeting || '', feeOverride: +v.fee, enrolOpen: false, status: 'Running' };
+  const cls = { id: uid('cl'), courseId: co.id, teacherId: v.teacher, days: [{ d, start, end }], term: S.term.name, startDate: first, endDate: v.until, capacity: 1, meetingUrl: v.meeting || '', feeOverride: +v.fee, enrolOpen: false, status: 'Running', kind: 'o2o' };
   if (LIVE_BACKEND) { const r = await api('classes', { method: 'POST', body: cls }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not create the lesson — please try again.'); return; } cls.id = r.data.class.id; cls.live = true; }
   S.classes.push(cls);
   let enId = uid('en'), status = 'Active', invoice = false;
@@ -138,38 +139,113 @@ Actions.aeMoveGo = async t => {
 };
 
 /* ---- classes ---- */
-function classForm(cl) {
-  const c = cl || { courseId: S.courses[0].id, teacherId: TEACHERS[0].id, days: [{ d: 2, start: '17:00', end: '18:00' }], capacity: 8, meetingUrl: '', feeOverride: '', enrolOpen: true, status: 'Running' };
-  return h`<form data-form="classForm" data-id="${cl ? cl.id : ''}" novalidate><div class="form-grid">
-    ${cl ? '' : fld({ name: 'course', label: 'Course', type: 'select', req: 1, value: c.courseId, options: S.courses.map(x => [x.id, x.title]), full: 1 })}
-    ${fld({ name: 'teacher', label: 'Teacher', type: 'select', req: 1, value: c.teacherId, options: S.users.filter(x => x.role === 'teacher').map(x => [x.id, x.name]) })}${fld({ name: 'capacity', label: 'Capacity', type: 'number', req: 1, value: c.capacity, attrs: 'min="1" max="30"' })}
-    ${cl ? '' : h`${fld({ name: 'day', label: 'Day', type: 'select', req: 1, value: 2, options: [1, 2, 3, 4, 5, 6, 0].map(d => [d, DAYS[d]]) })}${fld({ name: 'start', label: 'Start time', type: 'time', req: 1, value: '17:00' })}${fld({ name: 'end', label: 'End time', type: 'time', req: 1, value: '18:00' })}`}
-    ${fld({ name: 'fee', label: 'Fee override (£/lesson)', type: 'number', value: c.feeOverride ?? '', hint: 'Leave blank to use the course fee.', attrs: 'min="0" step="1"' })}${fld({ name: 'meeting', label: 'Class meeting link', type: 'url', value: c.meetingUrl, ph: 'https://…', hint: 'Zoom or Google Meet. Shown to enrolled families only.' })}
+const realTeachers = () => S.users.filter(x => x.role === 'teacher' && (!LIVE_BACKEND || x.live || !S.users.some(y => y.role === 'teacher' && y.live)));
+const teacherOptions = () => [['', 'Not assigned yet'], ...realTeachers().sort((a, b) => a.name.localeCompare(b.name)).map(x => [x.id, x.name])];
+const lenOf = x => Math.max(15, toMin(x.end) - toMin(x.start));
+/* One form for creating and editing a class. Each weekly lesson has a day, a start time
+   and a length (the end time is worked out from those). `preset.teacherId` pre-selects a
+   teacher (used by "Add lesson" in Admin → Teachers). */
+function classForm(cl, preset = {}) {
+  const groupLen = +((SITE.lessonLength || {}).group) || 60;
+  const c = cl || { courseId: (S.courses.find(x => x.active) || S.courses[0] || {}).id, teacherId: preset.teacherId || '', days: [{ d: 2, start: '17:00', end: hhmm(17 * 60 + groupLen) }], capacity: 8, meetingUrl: '', feeOverride: '', enrolOpen: true, status: 'Running' };
+  const rows = c.days && c.days.length ? c.days : [{ d: 2, start: '17:00', end: hhmm(17 * 60 + groupLen) }];
+  return h`<form data-form="classForm" data-id="${cl ? cl.id : ''}" data-back="${preset.back || ''}" novalidate><div class="form-grid">
+    ${cl ? '' : fld({ name: 'course', label: 'Course', type: 'select', req: 1, value: c.courseId, options: S.courses.filter(x => x.active).map(x => [x.id, x.title]), full: 1 })}
+    ${fld({ name: 'teacher', label: 'Teacher', type: 'select', value: c.teacherId || '', options: teacherOptions() })}${fld({ name: 'capacity', label: 'Capacity', type: 'number', req: 1, value: c.capacity, attrs: 'min="1" max="30"' })}</div>
+    <fieldset class="fs"><legend>Weekly lessons</legend>${rows.map((x, i) => h`<div class="form-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:6px">${fld({ name: 'd_' + i, label: 'Day', type: 'select', value: x.d, options: [1, 2, 3, 4, 5, 6, 0].map(d => [d, DAYS[d]]) })}${fld({ name: 's_' + i, label: 'Start time', type: 'time', value: x.start })}${fld({ name: 'len_' + i, label: 'Length (minutes)', type: 'number', value: lenOf(x), attrs: 'min="15" max="240" step="5"' })}</div>`)}
+    <input type="hidden" name="rows" value="${rows.length}"></fieldset>
+    <div class="form-grid">${fld({ name: 'fee', label: 'Fee override (£/lesson)', type: 'number', value: c.feeOverride ?? '', hint: 'Leave blank to use the level price.', attrs: 'min="0" step="0.5"' })}${fld({ name: 'meeting', label: 'Class meeting link', type: 'url', value: c.meetingUrl, ph: 'https://…', hint: 'Zoom or Google Meet. Shown to enrolled families only.' })}
     ${fld({ name: 'status', label: 'Status', type: 'select', value: c.status, options: ['Running', 'Paused', 'Ended'] })}${fld({ name: 'open', label: 'Enrolment', type: 'select', value: c.enrolOpen ? 'open' : 'closed', options: [['open', 'Open'], ['closed', 'Closed']] })}</div>
     <div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">${cl ? 'Save class' : 'Create class'}</button></div></form>`;
 }
+const unknownTeacherClasses = () => S.classes.filter(c => c.teacherId && !userById(c.teacherId));
+function classesListTab() {
+  const term = (UI.acq || '').toLowerCase(), list = S.classes.filter(c => !term || (clsCourse(c).title + ' ' + teacherName(c)).toLowerCase().includes(term));
+  const noT = S.classes.filter(c => teacherOf(c).missing && c.status === 'Running').length, unknown = unknownTeacherClasses().length, min = +SITE.minStudents || 1;
+  return h`${unknown && LIVE_BACKEND ? h`<div class="alert alert-warn" style="margin-bottom:14px">${ic('alert-triangle')}<span><strong>${plural(unknown, 'class is', 'classes are')} still assigned to sample teachers</strong> that don't exist. Clear them so you can assign real teachers. <button class="btn btn-outline btn-sm" data-act="acClearSample">Clear sample teachers</button></span></div>` : ''}
+  ${noT ? h`<div class="alert alert-info" style="margin-bottom:14px">${ic('info')}<span>${plural(noT, 'running class has', 'running classes have')} no teacher yet. Families see "Teacher to be confirmed".</span></div>` : ''}
+  <div class="toolbar">${searchBox('acq', UI.acq, 'acSearch', 'Search class or teacher')}<div class="grow"></div><button class="btn btn-pink" data-act="acNew">${ic('plus')}New class</button></div>
+  ${tableHTML(['Course', 'Teacher', 'Schedule', 'Length', 'Seats', 'Enrolment', ''], list.map(c => { const a = avail(c), o2o = isO2OClass(c), shown = teacherCanSee(c); return h`<tr>${td('Course', h`<strong>${clsCourse(c).title}</strong>${o2o ? h` ${chip('1:1', 'chip-purple')}` : ''}`)}${td('Teacher', teacherOf(c).missing ? chip('Not assigned', 'chip-yellow') : h`${teacherName(c)}${!shown ? h`<br><span class="small muted">Hidden from teacher until ${plural(min, 'student')} enrol</span>` : ''}`)}${td('Schedule', schedText(c).short)}${td('Length', Math.round(classMinutes(c)) + ' min')}${td('Seats', `${filledCount(c)} / ${c.capacity}`)}${td('Enrolment', chip(a.label, a.cls, a.icon))}${td('', h`<button class="btn btn-outline btn-sm" data-act="acEdit" data-id="${c.id}">Edit</button>`, 'act')}</tr>`; }), { empty: 'No classes match.' })}`;
+}
+function classSettingsTab() {
+  const L = SITE.lessonLength || {}, nO2O = S.classes.filter(isO2OClass).length, nGrp = S.classes.length - nO2O;
+  return h`<div class="stack"><section class="panel"><h2><span class="l">${ic('clock')}Lesson length</span></h2><p class="muted">The length used for new lessons. "Apply" also changes every existing lesson of that type at once: each keeps its start time and its end time moves. You can still change a single class in its Edit form.</p>
+    <div class="grid g2"><form data-form="bulkLen" data-kind="group" novalidate class="stack">${fld({ name: 'len', label: 'Group lessons (minutes)', type: 'number', req: 1, value: +L.group || 60, attrs: 'min="15" max="240" step="5"' })}<button class="btn btn-primary" type="submit">Apply to all ${plural(nGrp, 'group class', 'group classes')}</button></form>
+    <form data-form="bulkLen" data-kind="o2o" novalidate class="stack">${fld({ name: 'len', label: 'One-to-one lessons (minutes)', type: 'number', req: 1, value: +L.o2o || 60, attrs: 'min="15" max="240" step="5"' })}<button class="btn btn-primary" type="submit">Apply to all ${plural(nO2O, 'one-to-one lesson')}</button></form></div></section>
+  <section class="panel"><h2><span class="l">${ic('users')}When teachers see a group class</span></h2><p class="muted">A group class stays hidden from its teacher (their dashboard, timetable and class list) until this many students have an active place. One-to-one lessons always show.</p>
+    <form data-form="minStudents" novalidate class="row" style="align-items:flex-end">${fld({ name: 'min', label: 'Minimum students', type: 'number', req: 1, value: +SITE.minStudents || 2, attrs: 'min="1" max="30"' })}<button class="btn btn-primary" type="submit">Save</button></form></section></div>`;
+}
+function o2oTimesTab() {
+  const on = new Set(UI.o2oDraft || SITE.o2oSlots || []);
+  return h`<section class="panel"><h2><span class="l">${ic('user')}One-to-one times</span></h2><p class="muted">Tick every weekly time families may choose for one-to-one lessons. Only the times ticked here appear on the parent's request form. Each lesson lasts ${o2oLen()} minutes (change that in Lesson settings).</p>
+    <div class="row" style="gap:8px;margin-bottom:10px"><button class="btn btn-outline btn-sm" data-act="o2oGridAll" data-v="1">Tick all</button><button class="btn btn-outline btn-sm" data-act="o2oGridAll" data-v="0">Clear all</button><span class="small muted" id="o2oCount">${plural(on.size, 'time')} ticked</span></div>
+    <div style="overflow:auto;max-height:520px"><table class="tbl o2o-grid"><thead><tr><th>Time</th>${O2O_DAYS_ALL.map(d => h`<th><button type="button" class="link-btn" data-act="o2oGridDay" data-d="${d}" title="Tick or clear every time on ${DAYS[d]}">${DS[d]}</button></th>`)}</tr></thead>
+      <tbody>${O2O_HOURS_ALL.map(hr => h`<tr><th scope="row">${fmtTime(hhmm(hr * 60))}</th>${O2O_DAYS_ALL.map(d => { const k = d + '-' + hr; return h`<td><input type="checkbox" data-on="o2oGridSlot" data-k="${k}" ${on.has(k) ? raw('checked') : ''} aria-label="${DAYS[d]} ${fmtTime(hhmm(hr * 60))}"></td>`; })}</tr>`)}</tbody></table></div>
+    <div class="row" style="margin-top:14px"><button class="btn btn-primary" data-act="o2oGridSave">Save one-to-one times</button><button class="btn btn-ghost" data-act="o2oGridReset" id="o2oUndo" style="${UI.o2oDraft ? '' : 'display:none'}">Undo changes</button></div></section>`;
+}
 R('/admin/classes', (p, q, u) => {
-  const term = (UI.acq || '').toLowerCase(), list = S.classes.filter(c => !term || (clsCourse(c).title + pname(c.teacherId)).toLowerCase().includes(term));
-  return adminPage('Classes', 'calendar', 'A class is a scheduled delivery of a course. Changes here update the public timetable and every family timetable.', h`<div class="toolbar">${searchBox('acq', UI.acq, 'acSearch', 'Search class or teacher')}<div class="grow"></div><button class="btn btn-pink" data-act="acNew">${ic('plus')}New class</button></div>
-  ${tableHTML(['Course', 'Teacher', 'Schedule', 'Seats', 'Enrolment', ''], list.map(c => { const a = avail(c); return h`<tr>${td('Course', h`<strong>${clsCourse(c).title}</strong>`)}${td('Teacher', pname(c.teacherId))}${td('Schedule', schedText(c).short)}${td('Seats', `${filledCount(c)} / ${c.capacity}`)}${td('Enrolment', chip(a.label, a.cls, a.icon))}${td('', h`<button class="btn btn-outline btn-sm" data-act="acEdit" data-id="${c.id}">Edit</button>`, 'act')}</tr>`; }), { empty: 'No classes match.' })}`);
+  const tab = ['settings', 'o2o'].includes(q.tab) ? q.tab : 'list';
+  const tabs = [['list', 'Classes'], ['settings', 'Lesson settings'], ['o2o', 'One-to-one times']];
+  return adminPage('Classes', 'calendar', 'A class is a scheduled delivery of a course. Changes here update the public timetable and every family timetable.', h`<div class="tabs">${tabs.map(([id, l]) => h`<a href="#/admin/classes${id === 'list' ? '' : qs({ tab: id })}" ${tab === id ? raw('aria-current="page"') : ''}>${l}</a>`)}</div>
+  ${tab === 'settings' ? classSettingsTab() : tab === 'o2o' ? o2oTimesTab() : classesListTab()}`);
 }, AR);
 Changes.acSearch = el => { UI.acq = el.value; render({ keepScroll: true }); };
 Actions.acNew = () => openModal({ title: 'New class', body: classForm(null) });
 Actions.acEdit = t => openModal({ title: 'Edit class', body: classForm(classById(t.dataset.id)) });
 Forms.classForm = async (f, v) => {
   const e = {}; if (!v.capacity || +v.capacity < 1) e.capacity = 'Enter a capacity of at least 1.'; if (v.meeting && !/^https:\/\//i.test(v.meeting)) e.meeting = 'Enter a full link starting with https://';
-  if (!f.dataset.id && v.start >= v.end) e.end = 'End time must be after the start time.'; if (!showErrors(f, e)) return;
+  const days = [];
+  for (let i = 0; i < +v.rows; i++) {
+    const len = Math.round(+v['len_' + i]);
+    if (!/^\d{2}:\d{2}$/.test(v['s_' + i] || '')) { e['s_' + i] = 'Choose a start time.'; continue; }
+    if (!(len >= 15 && len <= 240)) { e['len_' + i] = 'Between 15 and 240 minutes.'; continue; }
+    const end = Math.min(toMin(v['s_' + i]) + len, 23 * 60 + 59);
+    days.push({ d: +v['d_' + i], start: v['s_' + i], end: hhmm(end) });
+  }
+  if (!f.dataset.id && !v.course) e.course = 'Choose a course.';
+  if (!showErrors(f, e)) return;
   if (f.dataset.id) {
-    const c = classById(f.dataset.id), patch = { teacherId: v.teacher, capacity: +v.capacity, feeOverride: v.fee === '' ? null : +v.fee, meetingUrl: v.meeting, status: v.status, enrolOpen: v.open === 'open' };
-    if (LIVE_BACKEND) { const r = await api('classes', { method: 'PATCH', body: { id: c.id, ...patch } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } }
+    const c = classById(f.dataset.id), patch = { teacherId: v.teacher, capacity: +v.capacity, days, feeOverride: v.fee === '' ? null : +v.fee, meetingUrl: v.meeting, status: v.status, enrolOpen: v.open === 'open' };
+    if (LIVE_BACKEND && c.live) { const r = await api('classes', { method: 'PATCH', body: { id: c.id, ...patch } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } }
     Object.assign(c, patch);
   } else {
-    const row = { id: uid('cl'), courseId: v.course, teacherId: v.teacher, days: [{ d: +v.day, start: v.start, end: v.end }], term: S.term.name, startDate: S.term.start, endDate: S.term.end, capacity: +v.capacity, meetingUrl: v.meeting, feeOverride: v.fee === '' ? null : +v.fee, enrolOpen: v.open === 'open', status: v.status };
-    if (LIVE_BACKEND) { const r = await api('classes', { method: 'POST', body: row }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } row.id = r.data.class.id; }
+    const row = { id: uid('cl'), courseId: v.course, teacherId: v.teacher, days, term: S.term.name, startDate: S.term.start, endDate: S.term.end, capacity: +v.capacity, meetingUrl: v.meeting, feeOverride: v.fee === '' ? null : +v.fee, enrolOpen: v.open === 'open', status: v.status };
+    if (LIVE_BACKEND) { const r = await api('classes', { method: 'POST', body: row }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } row.id = r.data.class.id; row.live = true; }
     S.classes.push(row);
   }
-  save(); closeModal(); toast('Class saved. Public and family timetables now show the change.'); render({ keepScroll: true });
+  save(); closeModal(); toast(f.dataset.id ? 'Class saved. Timetables now show the change.' : `Class created${v.teacher ? ' for ' + pname(v.teacher) : ''}.`);
+  if (f.dataset.back) { Actions.atView({ dataset: { id: f.dataset.back } }); }
+  render({ keepScroll: true });
 };
+Actions.acClearSample = async () => {
+  if (LIVE_BACKEND) { const r = await api('classes', { method: 'POST', body: { clearUnknownTeachers: true } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not update — please try again.'); return; } }
+  unknownTeacherClasses().forEach(c => { c.teacherId = ''; }); save(); toast('Sample teachers cleared. Assign real teachers with Edit.'); render({ keepScroll: true });
+};
+/* settings shared with the server (Admin → Classes → Lesson settings / One-to-one times) */
+async function saveSettings(patch, okMsg) {
+  if (LIVE_BACKEND) { const r = await api('pricing', { method: 'POST', body: patch }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return false; } Object.assign(patch, pick(r.data.pricing, Object.keys(patch))); }
+  S.settings = { ...S.settings, ...patch }; applySiteSettings(); save(); if (okMsg) toast(okMsg); render({ keepScroll: true }); return true;
+}
+const pick = (o, keys) => Object.fromEntries(keys.filter(k => o && o[k] !== undefined).map(k => [k, o[k]]));
+Forms.bulkLen = async (f, v) => {
+  const kind = f.dataset.kind, len = Math.round(+v.len);
+  if (!showErrors(f, len >= 15 && len <= 240 ? {} : { len: 'Choose a length between 15 and 240 minutes.' })) return;
+  const targets = S.classes.filter(c => (kind === 'o2o') === isO2OClass(c));
+  if (LIVE_BACKEND) { const r = await api('classes', { method: 'POST', body: { bulkLength: len, kind } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not update — please try again.'); return; } }
+  targets.forEach(c => { c.days = c.days.map(d => ({ ...d, end: hhmm(Math.min(toMin(d.start) + len, 23 * 60 + 59)) })); });
+  await saveSettings({ lessonLength: { ...(SITE.lessonLength || {}), [kind]: len } }, `${kind === 'o2o' ? 'One-to-one' : 'Group'} lessons are now ${len} minutes (${plural(targets.length, 'class', 'classes')} updated).`);
+};
+Forms.minStudents = async (f, v) => {
+  const n = Math.round(+v.min); if (!showErrors(f, n >= 1 && n <= 30 ? {} : { min: 'Enter a number from 1 to 30.' })) return;
+  await saveSettings({ minStudents: n }, `Saved. Teachers now see a group class once ${plural(n, 'student is', 'students are')} enrolled.`);
+};
+/* Ticking a time only updates the draft and the count — no full redraw, so the grid
+   keeps its scroll position while you tick down a column. */
+Changes.o2oGridSlot = el => { const set = new Set(UI.o2oDraft || SITE.o2oSlots || []); if (el.checked) set.add(el.dataset.k); else set.delete(el.dataset.k); UI.o2oDraft = [...set]; const c = $('#o2oCount'); if (c) c.textContent = plural(set.size, 'time') + ' ticked'; const un = $('#o2oUndo'); if (un) un.style.display = ''; };
+Actions.o2oGridAll = t => { UI.o2oDraft = t.dataset.v === '1' ? O2O_DAYS_ALL.flatMap(d => O2O_HOURS_ALL.map(hr => d + '-' + hr)) : []; render({ keepScroll: true }); };
+Actions.o2oGridDay = t => { const d = t.dataset.d, set = new Set(UI.o2oDraft || SITE.o2oSlots || []), keys = O2O_HOURS_ALL.map(hr => d + '-' + hr), all = keys.every(k => set.has(k)); keys.forEach(k => all ? set.delete(k) : set.add(k)); UI.o2oDraft = [...set]; render({ keepScroll: true }); };
+Actions.o2oGridReset = () => { UI.o2oDraft = null; render({ keepScroll: true }); };
+Actions.o2oGridSave = async () => { const slots = UI.o2oDraft || SITE.o2oSlots || []; if (await saveSettings({ o2oSlots: slots }, `Saved. Families can now choose from ${plural(slots.length, 'time')}.`)) UI.o2oDraft = null; render({ keepScroll: true }); };
 
 /* ---- courses ---- */
 function courseForm(c) {
@@ -211,36 +287,72 @@ Forms.courseForm = async (f, v) => {
 };
 
 /* ---- teachers ---- */
-/* Teacher subjects, levels and exam boards are picked from fixed lists
-   (held multi-select, so admins choose rather than type free text), while
-   qualifications stays a plain text field as before. */
+/* Subjects and levels are ticked from fixed lists (more than one of each allowed);
+   qualifications stay a plain text field. */
 const ALL_SUBJECT_NAMES = () => SUBJECTS.map(s => s.name);
 const ALL_LEVEL_NAMES = () => [...new Set(Object.values(SYS).flatMap(s => s.levels.map(l => l.name)))];
-const ALL_BOARD_NAMES = () => [...new Set(Object.values(SYS).flatMap(s => s.boards))];
+function checkGroup(o) {
+  const sel = new Set(String(o.value || '').split(',').map(x => x.trim()).filter(Boolean));
+  return h`<fieldset class="fs full"><legend>${o.label}</legend><div class="chk-grid">${o.options.map((v, i) => h`<label class="check"><input type="checkbox" name="${o.name}__${i}" data-val="${v}" ${sel.has(v) ? raw('checked') : ''}><span>${v}</span></label>`)}</div>${o.hint ? h`<div class="hint">${o.hint}</div>` : ''}<div class="err" id="err_${o.name}" aria-live="polite" hidden></div></fieldset>`;
+}
+const checkedVals = (f, name) => [...f.querySelectorAll(`input[type=checkbox][name^="${name}__"]`)].filter(x => x.checked).map(x => x.dataset.val).join(', ');
 function teacherForm(t) {
   return h`<form data-form="teacherForm" data-id="${t ? t.id : ''}" novalidate><div class="form-grid">
-    ${t ? '' : h`${fld({ name: 'name', label: 'Full name', req: 1, full: 1 })}${fld({ name: 'email', label: 'Email address', type: 'email', req: 1 })}${fld({ name: 'password', label: 'Password', type: 'password', req: 1, full: 1, hint: 'At least 8 characters, including a number. Share this with the teacher yourself — there is no self-service sign-up for staff.' })}`}
-    ${multiSelectField({ name: 'subjects', label: 'Subjects', value: t ? t.subjects : '', options: ALL_SUBJECT_NAMES(), hint: 'Ctrl/Cmd-click (or tap each) to select more than one.' })}${multiSelectField({ name: 'levels', label: 'Levels taught', value: t ? t.levels : '', options: ALL_LEVEL_NAMES() })}${multiSelectField({ name: 'boards', label: 'Exam boards', value: t ? t.boards : '', options: ALL_BOARD_NAMES(), size: 4 })}
-    ${fld({ name: 'qual', label: 'Qualifications', value: t ? t.qual : '', ph: 'e.g. BSc Mathematics, PGCE' })}${fld({ name: 'bio', label: 'Short bio', type: 'textarea', rows: 2, value: t ? t.bio : '', full: 1 })}</div>
+    ${t ? '' : h`${fld({ name: 'name', label: 'Full name', req: 1, full: 1 })}${fld({ name: 'email', label: 'Email address', type: 'email', req: 1 })}${fld({ name: 'password', label: 'Password', type: 'password', req: 1, hint: 'At least 8 characters, including a number. Share this with the teacher yourself — there is no self-service sign-up for staff.' })}`}
+    ${checkGroup({ name: 'subjects', label: 'Subjects taught', value: t ? t.subjects : '', options: ALL_SUBJECT_NAMES(), hint: 'Tick every subject this teacher teaches.' })}
+    ${checkGroup({ name: 'levels', label: 'Levels taught', value: t ? t.levels : '', options: ALL_LEVEL_NAMES(), hint: 'Tick every level this teacher teaches.' })}
+    ${fld({ name: 'qual', label: 'Qualifications', value: t ? t.qual : '', ph: 'e.g. BSc Mathematics, PGCE', full: 1 })}${fld({ name: 'bio', label: 'Short bio', type: 'textarea', rows: 2, value: t ? t.bio : '', full: 1 })}
+    ${!t && canAdmin('wages') ? fld({ name: 'rate', label: 'Hourly pay (£)', type: 'number', value: '', attrs: 'min="0" step="0.5"', hint: 'Used for the wage calculator. You can change it later.' }) : ''}</div>
     <div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">${t ? 'Save teacher' : 'Create teacher account'}</button></div></form>`;
 }
+/* Wages: hours each teacher has taught in the pay month (lessons on the timetable that
+   have already finished), × their hourly pay. The pay month starts on the day admin sets. */
+function lessonFinished(s, now) { return s.date < now.date || (s.date === now.date && toMin(s.end) <= now.min); }
+function teacherHours(tid, period) {
+  const now = ukNow(), to = period.end < now.date ? period.end : now.date; let mins = 0, n = 0;
+  S.classes.filter(c => c.teacherId === tid && c.status !== 'Paused' && teacherCanSee(c)).forEach(cl => classSessions(cl, period.start, to).forEach(s => { if (lessonFinished(s, now)) { mins += Math.max(0, toMin(s.end) - toMin(s.start)); n++; } }));
+  return { hours: Math.round(mins / 60 * 100) / 100, lessons: n };
+}
+function wagesTab() {
+  const sd = +SITE.wageMonthStart || 1, shift = Math.min(0, +UI.wageShift || 0), period = periodMonth(todayISO(), sd, shift);
+  const rows = realTeachers().sort((a, b) => a.name.localeCompare(b.name)).map(t => ({ t, ...teacherHours(t.id, period), rate: +t.hourlyRate || 0 }));
+  const total = rows.reduce((a, r) => a + r.hours * r.rate, 0);
+  return h`<div class="toolbar"><div class="row" style="gap:6px"><button class="btn btn-outline btn-sm" data-act="wageShift" data-d="-1" aria-label="Previous pay month">${ic('chevron-left')}</button><strong style="min-width:190px;text-align:center">${periodLabel(period, sd)}</strong><button class="btn btn-outline btn-sm" data-act="wageShift" data-d="1" ${shift >= 0 ? raw('disabled') : ''} aria-label="Next pay month">${ic('chevron-right')}</button></div><div class="grow"></div>
+    <form data-form="wageStart" class="row" style="align-items:flex-end;gap:8px" novalidate>${fld({ name: 'day', label: 'Pay month starts on day', type: 'number', value: sd, attrs: 'min="1" max="28" style="max-width:90px"' })}<button class="btn btn-outline btn-sm" type="submit">Save</button></form></div>
+  <p class="muted">Hours are counted from the timetable: every lesson in this pay month that has finished${shift === 0 ? ' so far' : ''}. Classes hidden from a teacher (too few students) and paused classes aren't counted.</p>
+  ${tableHTML(['Teacher', 'Lessons', 'Hours', 'Hourly pay', 'Pay'], rows.map(r => h`<tr>${td('Teacher', h`<strong>${r.t.name}</strong>`)}${td('Lessons', r.lessons)}${td('Hours', r.hours)}${td('Hourly pay', h`<form data-form="wageRate" data-id="${r.t.id}" class="row" style="gap:6px;flex-wrap:nowrap" novalidate><label class="sr" for="rate_${r.t.id}">Hourly pay for ${r.t.name}</label><input class="inp" id="rate_${r.t.id}" name="rate" type="number" min="0" step="0.5" value="${r.rate}" style="max-width:100px"><button class="btn btn-outline btn-sm" type="submit">Save</button></form>`)}${td('Pay', h`<strong>${money(r.hours * r.rate)}</strong>`)}</tr>`), { plain: true, empty: 'No teachers yet.' })}
+  <p style="margin-top:12px"><strong>Total for ${periodLabel(period, sd)}: ${money(total)}</strong></p>`;
+}
+Actions.wageShift = t => { UI.wageShift = Math.min(0, (+UI.wageShift || 0) + +t.dataset.d); render({ keepScroll: true }); };
+Forms.wageStart = async (f, v) => { const n = Math.round(+v.day); if (!showErrors(f, n >= 1 && n <= 28 ? {} : { day: 'Choose a day from 1 to 28.' })) return; UI.wageShift = 0; await saveSettings({ wageMonthStart: n }, `Saved. Pay months now start on day ${n}.`); };
+Forms.wageRate = async (f, v) => {
+  const t = userById(f.dataset.id), rate = +v.rate; if (!(rate >= 0 && rate <= 1000)) { toast('Enter an hourly rate between £0 and £1000.'); return; }
+  if (LIVE_BACKEND && t.live) { const r = await api('teachers', { method: 'PATCH', body: { id: t.id, hourlyRate: rate } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } }
+  t.hourlyRate = rate; save(); toast(`Hourly pay for ${t.name} saved.`); render({ keepScroll: true });
+};
 R('/admin/teachers', (p, q, u) => {
+  const tab = q.tab === 'wages' && canAdmin('wages') ? 'wages' : canAdmin('teachers') ? 'teachers' : 'wages';
   const term = (UI.atq || '').toLowerCase();
-  const teachers = S.users.filter(x => x.role === 'teacher' && (!term || (x.name + ' ' + (x.subjects || '')).toLowerCase().includes(term)));
-  return adminPage('Teachers', 'graduation-cap', 'Every teacher, their classes and their students, in one place', h`
-  <div class="toolbar">${searchBox('atq', UI.atq, 'atSearch', 'Search teacher or subject')}<div class="grow"></div>${LIVE_BACKEND ? h`<button class="btn btn-pink" data-act="atNew">${ic('plus')}Add teacher</button>` : h`<span class="small muted">Connect the live backend to create real teacher sign-in accounts.</span>`}</div>
-  ${tableHTML(['Teacher', 'Subjects', 'Levels', 'Classes', 'Students', 'Published', ''], teachers.map(t => {
+  const teachers = realTeachers().filter(x => !term || (x.name + ' ' + (x.subjects || '')).toLowerCase().includes(term)).sort((a, b) => a.name.localeCompare(b.name));
+  const tabs = [...(canAdmin('teachers') ? [['teachers', 'Teachers']] : []), ...(canAdmin('wages') ? [['wages', 'Wages']] : [])];
+  return adminPage('Teachers', 'graduation-cap', 'Every teacher, their lessons, students and pay, in one place', h`${tabs.length > 1 ? h`<div class="tabs">${tabs.map(([id, l]) => h`<a href="#/admin/teachers${id === 'wages' ? qs({ tab: 'wages' }) : ''}" ${tab === id ? raw('aria-current="page"') : ''}>${l}</a>`)}</div>` : ''}
+  ${tab === 'wages' ? wagesTab() : h`<div class="toolbar">${searchBox('atq', UI.atq, 'atSearch', 'Search teacher or subject')}<div class="grow"></div>${LIVE_BACKEND ? h`<button class="btn btn-pink" data-act="atNew">${ic('plus')}Add teacher</button>` : h`<span class="small muted">Connect the live backend to create real teacher sign-in accounts.</span>`}</div>
+  ${tableHTML(['Teacher', 'Subjects', 'Levels', 'Lessons', 'Students', 'Published', ''], teachers.map(t => {
     const classes = S.classes.filter(c => c.teacherId === t.id);
     const students = new Set(classes.flatMap(c => S.enrolments.filter(e => e.classId === c.id && ['Active', 'Pending Confirmation', 'Awaiting Payment'].includes(e.status)).map(e => e.childId))).size;
-    return h`<tr>${td('Teacher', h`<strong>${t.name}</strong><br><span class="small muted">${t.live ? t.email : 'Sample profile (About page)'}</span>`)}${td('Subjects', t.subjects || '–')}${td('Levels', t.levels || '–')}${td('Classes', classes.length)}${td('Students', students)}${td('Published', h`<span class="sw"><input type="checkbox" data-on="toggleTeacher" data-id="${t.id}" ${t.publish ? raw('checked') : ''} aria-label="Published: ${t.name}"><span></span></span>`)}${td('', h`<div class="row" style="gap:6px;justify-content:flex-end"><button class="btn btn-outline btn-sm" data-act="atView" data-id="${t.id}">Manage</button>${t.live ? h`<button class="btn btn-danger btn-sm" data-act="atDel" data-id="${t.id}">Remove</button>` : ''}</div>`, 'act')}</tr>`;
-  }), { empty: 'No teachers match.' })}`);
-}, AR);
+    return h`<tr>${td('Teacher', h`<strong>${t.name}</strong><br><span class="small muted">${t.email || ''}</span>`)}${td('Subjects', t.subjects || '–')}${td('Levels', t.levels || '–')}${td('Lessons', classes.length)}${td('Students', students)}${td('Published', h`<span class="sw"><input type="checkbox" data-on="toggleTeacher" data-id="${t.id}" ${t.publish ? raw('checked') : ''} aria-label="Published: ${t.name}"><span></span></span>`)}${td('', h`<div class="row" style="gap:6px;justify-content:flex-end"><button class="btn btn-primary btn-sm" data-act="atAddLesson" data-id="${t.id}">${ic('plus')}Add lesson</button><button class="btn btn-outline btn-sm" data-act="atView" data-id="${t.id}">Manage</button>${t.live ? h`<button class="btn btn-danger btn-sm" data-act="atDel" data-id="${t.id}">Remove</button>` : ''}</div>`, 'act')}</tr>`;
+  }), { empty: 'No teachers yet. Add your first teacher above.' })}
+  <p class="form-note">"Published" shows the teacher's qualifications to families on course pages. Their name is always shown on the classes they teach.</p>`}`);
+}, { role: ['admin'] });
 Changes.atSearch = el => { UI.atq = el.value; render({ keepScroll: true }); };
 Actions.atNew = () => openModal({ title: 'Add teacher', body: teacherForm(null) });
 Actions.atEdit = t => openModal({ title: 'Edit teacher', body: teacherForm(userById(t.dataset.id)) });
+/* "Add lesson" for one teacher: the normal new-class form with that teacher already chosen. */
+Actions.atAddLesson = t => { const te = userById(t.dataset.id); if (!te) return; openModal({ title: `New lesson for ${te.name}`, body: classForm(null, { teacherId: te.id }) }); };
 Forms.teacherForm = async (f, v) => {
+  const subjects = checkedVals(f, 'subjects'), levels = checkedVals(f, 'levels');
   if (f.dataset.id) {
-    const patch = { subjects: v.subjects, levels: v.levels, boards: v.boards, qual: v.qual, bio: v.bio };
+    const patch = { subjects, levels, qual: v.qual, bio: v.bio };
     if (LIVE_BACKEND) { const r = await api('teachers', { method: 'PATCH', body: { id: f.dataset.id, ...patch } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } }
     Object.assign(userById(f.dataset.id), patch); save(); closeModal(); toast('Teacher saved.'); render({ keepScroll: true });
     return;
@@ -248,15 +360,15 @@ Forms.teacherForm = async (f, v) => {
   const e = {}; if (!v.name) e.name = 'Enter the teacher’s name.'; if (!isEmail(v.email)) e.email = 'Enter a valid email address.';
   if (v.password.length < 8 || !/\d/.test(v.password)) e.password = 'Use at least 8 characters, including a number.';
   if (!showErrors(f, e)) return;
-  const r = await api('teachers', { method: 'POST', body: { name: v.name, email: v.email, password: v.password, subjects: v.subjects, levels: v.levels, boards: v.boards, qual: v.qual, bio: v.bio } });
+  const r = await api('teachers', { method: 'POST', body: { name: v.name, email: v.email, password: v.password, subjects, levels, qual: v.qual, bio: v.bio, hourlyRate: v.rate === undefined || v.rate === '' ? 0 : +v.rate } });
   if (!r.ok) { showErrors(f, { [(r.data && r.data.field) || 'email']: (r.data && r.data.error) || 'Could not create the account — please try again.' }); return; }
   const t = r.data.teacher;
-  S.users.push({ id: t.id, role: 'teacher', name: t.name, email: t.email, subjects: t.subjects, levels: t.levels, boards: t.boards, qual: t.qual, bio: t.bio, publish: false, notify: { email: true, messages: true, reminders: true, announcements: true }, created: todayISO(), live: true });
+  S.users.push({ id: t.id, role: 'teacher', name: t.name, email: t.email, subjects: t.subjects, levels: t.levels, qual: t.qual, bio: t.bio, publish: false, hourlyRate: t.hourlyRate || 0, notify: { email: true, messages: true, reminders: true, announcements: true }, created: todayISO(), live: true });
   save(); closeModal(); toast(`Teacher account created for ${t.name}.`); render({ keepScroll: true });
 };
 Actions.atDel = t => {
   const te = userById(t.dataset.id), classes = S.classes.filter(c => c.teacherId === te.id);
-  openModal({ title: 'Remove teacher', body: h`<p>Remove <strong>${te.name}</strong>? ${classes.length ? `${plural(classes.length, 'class', 'classes')} assigned to them will be left without a teacher — reassign ${classes.length > 1 ? 'them' : 'it'} in Admin → Classes.` : ''} This can’t be undone.</p>`, foot: h`<button class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-danger" data-act="atDelGo" data-id="${te.id}">Remove teacher</button>` });
+  openModal({ title: 'Remove teacher', body: h`<p>Remove <strong>${te.name}</strong>'s account? They will no longer be able to sign in. ${classes.length ? `${plural(classes.length, 'class', 'classes')} assigned to them will be left without a teacher — reassign ${classes.length > 1 ? 'them' : 'it'} in Admin → Classes.` : ''} This can’t be undone.</p>`, foot: h`<button class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-danger" data-act="atDelGo" data-id="${te.id}">Remove teacher</button>` });
 };
 Actions.atDelGo = async t => {
   const id = t.dataset.id;
@@ -266,11 +378,11 @@ Actions.atDelGo = async t => {
   save(); closeModal(); toast('Teacher removed.'); render({ keepScroll: true });
 };
 Actions.atView = t => {
-  const te = userById(t.dataset.id), classes = S.classes.filter(c => c.teacherId === te.id);
+  const te = userById(t.dataset.id); if (!te) return; const classes = S.classes.filter(c => c.teacherId === te.id);
   const rosterRow = cl => { const roster = S.enrolments.filter(e => e.classId === cl.id && ['Active', 'Pending Confirmation', 'Awaiting Payment'].includes(e.status)).map(e => childById(e.childId)).filter(Boolean);
-    return h`<div class="li" style="align-items:flex-start"><div class="grow"><div class="t">${clsCourse(cl).title}</div><div class="s">${schedText(cl).short} · ${filledCount(cl)}/${cl.capacity} seats</div>${roster.length ? h`<div class="chips" style="margin-top:6px">${roster.map(k => chip(k.first + ' ' + k.last, 'chip-grey'))}</div>` : h`<div class="small muted" style="margin-top:4px">No students yet.</div>`}</div><button class="btn btn-outline btn-sm" data-act="atAddStudent" data-class="${cl.id}">${ic('user-plus')}Add student</button></div>`; };
+    return h`<div class="li" style="align-items:flex-start"><div class="grow"><div class="t">${clsCourse(cl).title}${isO2OClass(cl) ? h` ${chip('1:1', 'chip-purple')}` : ''}</div><div class="s">${schedText(cl).short} · ${filledCount(cl)}/${cl.capacity} seats${!teacherCanSee(cl) ? ' · hidden from teacher until ' + plural(+SITE.minStudents || 1, 'student') + ' enrol' : ''}</div>${roster.length ? h`<div class="chips" style="margin-top:6px">${roster.map(k => chip(k.first + ' ' + k.last, 'chip-grey'))}</div>` : h`<div class="small muted" style="margin-top:4px">No students yet.</div>`}</div><div class="row" style="gap:6px"><button class="btn btn-outline btn-sm" data-act="acEdit" data-id="${cl.id}">Edit</button><button class="btn btn-outline btn-sm" data-act="atAddStudent" data-class="${cl.id}">${ic('user-plus')}Add student</button></div></div>`; };
   openModal({ title: te.name, body: h`<div class="stack"><p class="small muted" style="margin:0">${te.subjects || ''}${te.levels ? ' · ' + te.levels : ''}</p>
-  ${classes.length ? h`<div class="list">${classes.map(rosterRow)}</div>` : emptyState({ icon: 'calendar', title: 'No classes assigned', text: 'Assign this teacher to a class in Admin → Classes.' })}</div>`, foot: h`<button class="btn btn-outline" data-act="atEdit" data-id="${te.id}">Edit profile</button>${te.live ? h`<button class="btn btn-outline" data-act="arpOpen" data-role="teacher" data-id="${te.id}">Reset password</button>` : ''}<button class="btn btn-primary" data-act="closeModal">Close</button>` });
+  ${classes.length ? h`<div class="list">${classes.map(rosterRow)}</div>` : emptyState({ icon: 'calendar', title: 'No lessons yet', text: 'Use Add lesson to give this teacher a class.' })}</div>`, foot: h`<button class="btn btn-primary" data-act="atAddLesson" data-id="${te.id}">${ic('plus')}Add lesson</button><button class="btn btn-outline" data-act="atEdit" data-id="${te.id}">Edit profile</button>${te.live ? h`<button class="btn btn-outline" data-act="arpOpen" data-role="teacher" data-id="${te.id}">Reset password</button>` : ''}<button class="btn btn-outline" data-act="closeModal">Close</button>` });
 };
 Actions.atAddStudent = t => {
   const classId = t.dataset.class, cl = classById(classId);
@@ -284,8 +396,8 @@ Actions.atAddStudentGo = async t => {
   if (seatsLeft(cl) <= 0) { toast('This class is full. Increase its capacity first.'); return; }
   let id = uid('en');
   if (LIVE_BACKEND) { const r = await api('enrolments', { method: 'POST', body: { childId, classId } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not add — please try again.'); return; } id = r.data.enrolment.id; }
-  S.enrolments.push({ id, childId, classId, status: 'Active', created: todayISO() });
-  if (!k.synthetic) addNotif(k.parentId, 'Enrolments', k.id, `Enrolment confirmed: ${k.first} is now enrolled in ${co.title}.`, '/my-mea/courses');
+  S.enrolments.push({ id, childId, classId, status: 'Active', created: todayISO(), live: LIVE_BACKEND });
+  addNotif(k.parentId, 'Enrolments', k.id, `Enrolment confirmed: ${k.first} is now enrolled in ${co.title}.`, '/my-mea/courses');
   save(); closeModal(); toast(`${k.first} added to ${co.title}.`); render({ keepScroll: true });
 };
 
@@ -295,24 +407,46 @@ R('/admin/families', (p, q, u) => {
   const parents = S.users.filter(x => x.role === 'parent' && (!term || (x.name + x.email).toLowerCase().includes(term))).slice(0, 30);
   const kids = S.children.filter(k => !term || (k.first + ' ' + k.last).toLowerCase().includes(term)).slice(0, 30);
   return adminPage('Parents & Children', 'users', 'Search accounts and child profiles', h`<div class="toolbar"><div class="tabs" style="margin:0;border:0"><a href="#/admin/families?tab=parents" ${tab === 'parents' ? raw('aria-current="page"') : ''}>Parents</a><a href="#/admin/families?tab=children" ${tab === 'children' ? raw('aria-current="page"') : ''}>Children</a></div><div class="grow"></div>${LIVE_BACKEND ? h`<button class="btn btn-outline btn-sm" data-act="famRefresh">${ic('refresh')}Refresh</button>` : ''}${searchBox('afq', UI.afq, 'afSearch', 'Search by name or email')}</div>
-  ${tab === 'parents' ? tableHTML(['Parent', 'Email', 'Phone', 'Children', 'Verified', ''], parents.map(x => h`<tr>${td('Parent', h`<a href="#/admin/families/parent/${x.id}"><strong>${x.name}</strong></a>`)}${td('Email', x.email)}${td('Phone', x.phone || '–')}${td('Children', childrenOf(x.id).length)}${td('Verified', chip(x.verified ? 'Verified' : 'Not verified', x.verified ? 'chip-green' : 'chip-yellow'))}${td('', x.live ? h`<button class="btn btn-outline btn-sm" data-act="arpOpen" data-role="parent" data-id="${x.id}">Reset password</button>` : '', 'act')}</tr>`), { plain: true }) : tableHTML(['Child', 'Stage', 'System', 'Parent', 'Courses'], kids.map(k => h`<tr>${td('Child', h`<a href="#/admin/families/child/${k.id}"><strong>${k.first} ${k.last}</strong></a>`)}${td('Stage', k.stage)}${td('System', SYS[k.sys].short)}${td('Parent', h`<a href="#/admin/families/parent/${k.parentId}">${pname(k.parentId)}</a>`)}${td('Courses', courseCount(k))}</tr>`), { plain: true })}<p class="form-note">Showing up to 30 matches. Search to narrow down.${LIVE_BACKEND ? ' New sign-ups elsewhere won\u2019t appear automatically \u2014 use Refresh to check for them.' : ''}</p>`);
+  ${tab === 'parents' ? tableHTML(['Parent', 'Email', 'Phone', 'Children', 'Verified', ''], parents.map(x => h`<tr>${td('Parent', h`<a href="#/admin/families/parent/${x.id}"><strong>${x.name}</strong></a>`)}${td('Email', x.email)}${td('Phone', x.phone || '–')}${td('Children', childrenOf(x.id).length)}${td('Verified', chip(x.verified ? 'Verified' : 'Not verified', x.verified ? 'chip-green' : 'chip-yellow'))}${td('', x.live ? h`<div class="row" style="gap:6px;justify-content:flex-end"><button class="btn btn-outline btn-sm" data-act="arpOpen" data-role="parent" data-id="${x.id}">Reset password</button><button class="btn btn-danger btn-sm" data-act="famDel" data-kind="parent" data-id="${x.id}">Delete</button></div>` : '', 'act')}</tr>`), { plain: true }) : tableHTML(['Child', 'Stage', 'System', 'Parent', 'Courses'], kids.map(k => h`<tr>${td('Child', h`<a href="#/admin/families/child/${k.id}"><strong>${k.first} ${k.last}</strong></a>`)}${td('Stage', k.stage)}${td('System', SYS[k.sys].short)}${td('Parent', h`<a href="#/admin/families/parent/${k.parentId}">${pname(k.parentId)}</a>`)}${td('Courses', courseCount(k))}</tr>`), { plain: true })}<p class="form-note">Showing up to 30 matches. Search to narrow down.${LIVE_BACKEND ? ' New sign-ups elsewhere won\u2019t appear automatically \u2014 use Refresh to check for them.' : ''}</p>`);
 }, AR);
 const FAM_BACK = h`<div class="toolbar"><a class="btn btn-outline btn-sm" href="#/admin/families">${ic('arrow-left')}Back to Parents & Children</a></div>`;
 R('/admin/families/parent/:id', (p, q, u) => {
   const x = userById(p.id); if (!x || x.role !== 'parent') return { redirect: '/admin/families' };
   const ks = childrenOf(x.id), inv = S.invoices.filter(i => i.parentId === x.id);
   return adminPage(x.name, 'users', 'Parent account', h`${FAM_BACK}
-  <section class="panel" style="margin-bottom:18px"><h2>Account</h2><dl class="kv"><dt>Email</dt><dd>${x.email}</dd><dt>Phone</dt><dd>${x.phone || '–'}</dd><dt>Verified</dt><dd>${x.verified ? 'Yes' : 'No'}</dd><dt>Invoices</dt><dd>${inv.length} (${inv.filter(i => i.status === 'Due').length} due)</dd></dl>${x.live ? h`<button class="btn btn-outline btn-sm" data-act="arpOpen" data-role="parent" data-id="${x.id}">Reset password</button>` : ''}</section>
-  <section class="panel"><h2>Children (${ks.length})</h2>${tableHTML(['Child', 'Stage', 'System', 'Courses', ''], ks.map(k => h`<tr>${td('Child', h`<a href="#/admin/families/child/${k.id}"><strong>${k.first} ${k.last}</strong></a>`)}${td('Stage', k.stage)}${td('System', SYS[k.sys].short)}${td('Courses', courseCount(k))}${td('', h`<a class="btn btn-outline btn-sm" href="#/admin/families/child/${k.id}">View</a>`, 'act')}</tr>`), { plain: true, empty: 'No children added yet.' })}</section>`);
+  <section class="panel" style="margin-bottom:18px"><h2>Account</h2><dl class="kv"><dt>Email</dt><dd>${x.email}</dd><dt>Phone</dt><dd>${x.phone || '–'}</dd><dt>Verified</dt><dd>${x.verified ? 'Yes' : 'No'}</dd><dt>Invoices</dt><dd>${inv.length} (${inv.filter(i => i.status === 'Due').length} due)</dd></dl>${x.live ? h`<div class="row" style="gap:8px"><button class="btn btn-outline btn-sm" data-act="arpOpen" data-role="parent" data-id="${x.id}">Reset password</button><button class="btn btn-danger btn-sm" data-act="famDel" data-kind="parent" data-id="${x.id}">Delete account</button></div>` : ''}</section>
+  <section class="panel"><h2>Children (${ks.length})</h2>${tableHTML(['Child', 'Stage', 'System', 'Courses', ''], ks.map(k => h`<tr>${td('Child', h`<a href="#/admin/families/child/${k.id}"><strong>${k.first} ${k.last}</strong></a>`)}${td('Stage', k.stage)}${td('System', SYS[k.sys].short)}${td('Courses', courseCount(k))}${td('', h`<div class="row" style="gap:6px;justify-content:flex-end"><a class="btn btn-outline btn-sm" href="#/admin/families/child/${k.id}">View</a>${k.live ? h`<button class="btn btn-danger btn-sm" data-act="famDel" data-kind="child" data-id="${k.id}">Remove</button>` : ''}</div>`, 'act')}</tr>`), { plain: true, empty: 'No children added yet.' })}</section>`);
 }, AR);
 R('/admin/families/child/:id', (p, q, u) => {
   const k = childById(p.id); if (!k) return { redirect: '/admin/families?tab=children' };
   const en = S.enrolments.filter(e => e.childId === k.id && classById(e.classId)).sort((a, b) => (b.created || '').localeCompare(a.created || '')), o2 = (S.o2o || []).filter(r => r.childId === k.id && r.status !== 'Withdrawn');
   return adminPage(`${k.first} ${k.last}`, 'users', `${k.stage} · ${SYS[k.sys].short}`, h`${FAM_BACK}
+  ${k.live ? h`<div class="row" style="justify-content:flex-end;margin-bottom:12px"><button class="btn btn-danger btn-sm" data-act="famDel" data-kind="child" data-id="${k.id}">Remove child</button></div>` : ''}
   <section class="panel" style="margin-bottom:18px"><h2>Details</h2><dl class="kv"><dt>Parent</dt><dd><a href="#/admin/families/parent/${k.parentId}">${pname(k.parentId)}</a></dd><dt>Education system</dt><dd>${SYS[k.sys].short}</dd><dt>School year</dt><dd>${k.stage} (${levelName(levelOfStage(k.sys, k.stage))})</dd>${k.dob ? h`<dt>Date of birth</dt><dd>${fmtDate(k.dob, 'dmy')}</dd>` : ''}${k.school ? h`<dt>School</dt><dd>${k.school}</dd>` : ''}${k.notes ? h`<dt>Notes</dt><dd>${k.notes}</dd>` : ''}<dt>Active courses</dt><dd>${courseCount(k)}</dd></dl></section>
   <section class="panel" style="margin-bottom:18px"><h2>Courses (${en.length})</h2>${tableHTML(['Course', 'Class time', 'Billing', 'Fee', 'Status', 'Requested'], en.map(e => { const cl = classById(e.classId), co = clsCourse(cl); return h`<tr>${td('Course', h`<strong>${co.title}</strong>`)}${td('Class time', schedText(cl).short)}${td('Billing', e.billingPeriod === 'term' ? 'Termly' : e.billingPeriod === 'custom' ? 'Custom' : 'Monthly')}${td('Fee', money(classFee(cl)) + ' / lesson')}${td('Status', statusChip(e.status))}${td('Requested', fmtDate(e.created, 'dm'))}</tr>`; }), { plain: true, empty: 'Not enrolled on any course yet.' })}</section>
   ${o2.length ? h`<section class="panel"><h2>One-to-one requests</h2><div class="list">${o2.map(r => h`<div class="li"><div class="grow"><div class="t">${subj(r.subject).name}</div><div class="s">${o2oSummary(r.slots)}${r.note ? ' · ' + r.note : ''}</div></div>${chip(r.status, r.status === 'Arranged' ? 'chip-green' : 'chip-yellow')}</div>`)}</div></section>` : ''}`);
 }, AR);
+/* Deleting a parent removes their account, children, class places, one-to-one requests,
+   messages and unpaid invoices (paid invoices are kept as records). Removing a child
+   removes that child, their class places and one-to-one requests. */
+Actions.famDel = t => {
+  const kind = t.dataset.kind, id = t.dataset.id, x = kind === 'parent' ? userById(id) : childById(id); if (!x) return;
+  const name = kind === 'parent' ? x.name : `${x.first} ${x.last}`, kids = kind === 'parent' ? childrenOf(id) : [];
+  openModal({ title: kind === 'parent' ? 'Delete parent account' : 'Remove child', body: kind === 'parent'
+    ? h`<p>Permanently delete <strong>${name}</strong>'s account? This also removes ${kids.length ? plural(kids.length, 'child', 'children') + ' (' + kids.map(k => k.first).join(', ') + '), their class places' : 'their'} and one-to-one requests, their messages and any unpaid invoices. Paid invoices are kept as records. This can't be undone.</p>`
+    : h`<p>Remove <strong>${name}</strong> from ${pname(x.parentId)}'s account? Their class places and one-to-one requests are removed too. This can't be undone.</p>`,
+    foot: h`<button class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-danger" data-act="famDelGo" data-kind="${kind}" data-id="${id}">${kind === 'parent' ? 'Delete account' : 'Remove child'}</button>` });
+};
+Actions.famDelGo = async t => {
+  const kind = t.dataset.kind, id = t.dataset.id;
+  if (LIVE_BACKEND) { const r = await api('admin-accounts', { method: 'DELETE', body: { kind, id } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not delete — please try again.'); return; } }
+  const kidIds = new Set(kind === 'parent' ? childrenOf(id).map(k => k.id) : [id]);
+  S.enrolments = S.enrolments.filter(e => !kidIds.has(e.childId)); S.o2o = (S.o2o || []).filter(r => !kidIds.has(r.childId)); S.children = S.children.filter(k => !kidIds.has(k.id));
+  if (kind === 'parent') { S.users = S.users.filter(u => u.id !== id); S.threads = S.threads.filter(th => th.parentId !== id); S.invoices = S.invoices.filter(i => i.parentId !== id || i.status === 'Paid'); }
+  save(); closeModal(); toast(kind === 'parent' ? 'Parent account deleted.' : 'Child removed.');
+  const back = kind === 'parent' ? '/admin/families' : location.hash.includes('/child/') ? '/admin/families?tab=children' : null;
+  if (back) go(back, true); else render({ keepScroll: true });
+};
 Actions.famRefresh = async () => { toast('Checking for new families…'); await mirrorDirectory(me()); render({ keepScroll: true }); toast('Up to date.'); };
 Changes.afSearch = el => { UI.afq = el.value; render({ keepScroll: true }); };
 
@@ -369,7 +503,11 @@ Actions.faqEdit = t => openModal({ title: 'Edit FAQ', body: faqForm(S.faqs.find(
 Actions.faqDel = t => { S.faqs = S.faqs.filter(x => x.id !== t.dataset.id); save(); toast('FAQ deleted.'); render({ keepScroll: true }); };
 Forms.faqForm = (f, v) => { const e = {}; if (!v.q) e.q = 'Enter the question.'; if (!v.a) e.a = 'Enter the answer.'; if (!showErrors(f, e)) return; if (f.dataset.id) Object.assign(S.faqs.find(x => x.id === f.dataset.id), { cat: v.cat, q: v.q, a: v.a }); else S.faqs.push({ id: uid('f'), cat: v.cat, q: v.q, a: v.a }); save(); closeModal(); toast('FAQ saved.'); render({ keepScroll: true }); };
 Changes.togglePub = el => { S[el.dataset.k][+el.dataset.i].pub = el.checked; save(); toast('Saved.'); };
-Changes.toggleTeacher = el => { userById(el.dataset.id).publish = el.checked; save(); toast('Saved.'); };
+Changes.toggleTeacher = async el => {
+  const t = userById(el.dataset.id);
+  if (LIVE_BACKEND && t.live) { const r = await api('teachers', { method: 'PATCH', body: { id: t.id, publish: el.checked } }); if (!r.ok) { el.checked = !el.checked; toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } }
+  t.publish = el.checked; save(); toast(el.checked ? `${t.name}'s qualifications are now shown to families.` : `${t.name}'s qualifications are now hidden.`);
+};
 
 /* ---- support queue ---- */
 function adminSupport(p, q, u) {
@@ -378,7 +516,7 @@ function adminSupport(p, q, u) {
   if (tab === 'messages') { const list = myThreads(u); active = p.id ? openThread(u, p.id) : (window.innerWidth > 820 && list[0] ? openThread(u, list[0].id) : null); body = messagesPane(u, list, active, '/admin/support', ''); }
   else body = h`${LIVE_BACKEND ? h`<div class="row" style="justify-content:flex-end;margin-bottom:10px"><button class="btn btn-outline btn-sm" data-act="enqRefresh">${ic('refresh')}Refresh</button></div>` : ''}${tableHTML(['Ref', 'From', 'Topic', 'Team', 'Message', 'Status'], [...S.enquiries].reverse().map(x => h`<tr>${td('Ref', x.ref)}${td('From', h`<strong>${x.name}</strong><br><span class="small muted">${x.email}</span>`)}${td('Topic', x.topic)}${td('Team', x.team)}${td('Message', x.message)}${td('Status', h`<select class="sel" data-on="enqStatus" data-id="${x.id}" aria-label="Status for ${x.ref}" style="min-width:130px">${['New', 'Open', 'Resolved'].map(s => h`<option ${x.status === s ? raw('selected') : ''}>${s}</option>`)}</select>`)}</tr>`), { plain: true, empty: 'No enquiries yet.' })}`;
   const page = adminPage('Support Queue', 'headset', 'Enquiries are labelled and routed to the right team', h`<div class="tabs"><a href="#/admin/support" ${tab === 'enquiries' ? raw('aria-current="page"') : ''}>Enquiries</a><a href="#/admin/support?tab=messages" ${tab === 'messages' ? raw('aria-current="page"') : ''}>Parent messages</a></div>${body}`);
-  page.after = () => { if (LIVE_BACKEND && tab === 'messages') { liveRefresh(mirrorMyThreads(u)); if (active && active.live) liveRefresh(mirrorThreadMessages(active.id)); } };
+  page.after = () => { if (LIVE_BACKEND && tab === 'messages') { liveRefresh(refreshThreads(u, p.id)); } };
   return page;
 }
 R('/admin/support', adminSupport, AR); R('/admin/support/:id', adminSupport, AR);
@@ -485,7 +623,6 @@ R('/admin/setup', (p, q, u) => {
       ${fld({ name: 'facebook', label: 'Facebook URL', value: SITE.social.facebook || '' })}${fld({ name: 'instagram', label: 'Instagram URL', value: SITE.social.instagram || '' })}
       ${fld({ name: 'youtube', label: 'YouTube URL', value: SITE.social.youtube || '' })}${fld({ name: 'linkedin', label: 'LinkedIn URL', value: SITE.social.linkedin || '' })}
       ${fld({ name: 'tiktok', label: 'TikTok URL', value: SITE.social.tiktok || '' })}
-      <div class="field full">${chk('previewBuild', 'Show the "preview build with sample content" note in the footer', SITE.previewBuild)}</div>
     </div><button class="btn btn-primary" type="submit" style="margin-top:16px">Save site details</button></form></section>`);
   page.after = () => { if (LIVE_BACKEND && !UI.storageSettings) liveRefresh(loadStorageSettings()); };
   return page;
@@ -494,7 +631,7 @@ function btn2(label, act, icon) { return h`<button class="btn btn-outline" data-
 Forms.siteDetails = async (f, v) => {
   const e = {}; if (!v.name) e.name = 'Enter an organisation name.'; if (!isEmail(v.email)) e.email = 'Enter a valid email address.'; if (!showErrors(f, e)) return;
   S.settings = { ...S.settings, name: v.name, tagline: v.tagline, phone: v.phone, phoneHref: v.phoneHref, email: v.email, whatsapp: v.whatsapp, hours: v.hours,
-    siblingDiscount: +v.siblingDiscount || 0, multiCourseLessons: +v.multiCourseLessons || 0, multiCourseDiscount: +v.multiCourseDiscount || 0, previewBuild: !!v.previewBuild,
+    siblingDiscount: +v.siblingDiscount || 0, multiCourseLessons: +v.multiCourseLessons || 0, multiCourseDiscount: +v.multiCourseDiscount || 0,
     social: Object.fromEntries(['facebook', 'instagram', 'youtube', 'linkedin', 'tiktok'].map(k => [k, v[k]]).filter(([, val]) => val)) };
   if (LIVE_BACKEND) { const r = await api('pricing', { method: 'POST', body: { siblingDiscount: S.settings.siblingDiscount, multiCourseLessons: S.settings.multiCourseLessons, multiCourseDiscount: S.settings.multiCourseDiscount } }); if (!r.ok) toast('Saved here, but the discounts could not be saved for everyone — try again.'); }
   applySiteSettings(); save(); toast('Site details saved.'); render({ keepScroll: true });
@@ -510,12 +647,15 @@ R('/admin/invoices', (p, q, u) => {
     <div class="sum"><span class="ico c-yellow">${ic('credit-card')}</span><div><div class="lab">Total outstanding</div><div class="val">${money(totalDue)}</div><div class="sm">${plural(list.filter(i => i.status === 'Due').length, 'invoice')} due</div></div></div>
     <div class="sum"><span class="ico c-green">${ic('check-circle')}</span><div><div class="lab">Paid this list</div><div class="val">${list.filter(i => i.status === 'Paid').length}</div><div class="sm">of ${list.length} shown</div></div></div>
   </div>
-  <section class="panel" style="margin-bottom:20px"><h2><span class="l">${ic('zap')}Generate this month's invoices</span></h2><p class="muted">Creates one real invoice per family with an active enrolment. Fees are per lesson — each line is costed from that class's real weekly schedule, using whichever billing period (monthly or termly) the family chose when they enrolled. Safe to click more than once: it always creates a fresh set for the period you enter, it won't touch invoices already generated.</p>
-    <form data-form="genInvoices" class="form-grid" novalidate>${fld({ name: 'period', label: 'Billing period', value: S.term.name })}${fld({ name: 'dueDate', label: 'Due date', type: 'date', req: 1, value: isoAdd(todayISO(), 10) })}${fld({ name: 'siblingDiscountPct', label: 'Sibling discount % (2+ children)', type: 'number', value: SITE.siblingDiscount || 0 })}<div><button class="btn btn-primary" type="submit" style="margin-top:22px">Generate invoices</button></div></form></section>
+  <section class="panel" style="margin-bottom:20px"><h2><span class="l">${ic('calendar')}Billing month</span></h2><p class="muted">The day each family's billing month starts. "Pay monthly" covers the lessons from today until the end of the current billing month. Currently: ${periodLabel(periodMonth(todayISO(), SITE.billingMonthStart), SITE.billingMonthStart)}.</p>
+    <form data-form="billStart" class="row" style="align-items:flex-end" novalidate>${fld({ name: 'day', label: 'Billing month starts on day', type: 'number', value: +SITE.billingMonthStart || 1, attrs: 'min="1" max="28"' })}<button class="btn btn-outline" type="submit">Save</button></form></section>
+  <section class="panel" style="margin-bottom:20px"><h2><span class="l">${ic('zap')}Generate this month's invoices</span></h2><p class="muted">Creates one real invoice per family with an active enrolment. Fees are per lesson — each line is costed from that class's real weekly schedule, using whichever billing period (monthly or termly) the family chose when they enrolled. Each student's first lesson with a new teacher is free and comes off automatically. Clicking again creates another set for the period you enter, so only generate each period once.</p>
+    <form data-form="genInvoices" class="form-grid" novalidate>${fld({ name: 'period', label: 'Billing period', value: periodLabel(periodMonth(todayISO(), SITE.billingMonthStart), SITE.billingMonthStart) })}${fld({ name: 'dueDate', label: 'Due date', type: 'date', req: 1, value: isoAdd(todayISO(), 10) })}${fld({ name: 'siblingDiscountPct', label: 'Sibling discount % (2+ children)', type: 'number', value: SITE.siblingDiscount || 0 })}<div><button class="btn btn-primary" type="submit" style="margin-top:22px">Generate invoices</button></div></form></section>
   ${!PAYMENTS_CONFIGURED ? h`<div class="alert alert-warn" style="margin-bottom:16px">${ic('alert-triangle')}<span>Online card payment isn't connected yet — families can still see these invoices, but "Pay Now" won't appear until Stripe is set up in Admin → Setup &amp; Integrations.</span></div>` : ''}
   <div class="toolbar">${searchBox('invq', UI.invq, 'invSearch', 'Search invoice, parent or period')}<div class="grow"></div>${LIVE_BACKEND ? h`<button class="btn btn-outline btn-sm" data-act="invRefresh">${ic('refresh')}Refresh</button>` : ''}</div>
   ${tableHTML(['Invoice', 'Parent', 'Period', 'Amount', 'Due', 'Status', ''], list.slice(0, 60).map(i => h`<tr>${td('Invoice', i.id)}${td('Parent', pname(i.parentId))}${td('Period', i.period)}${td('Amount', money(invoiceTotals(i).total))}${td('Due', fmtDate(i.due, 'dmy'))}${td('Status', statusChip(i.status))}${td('', i.status === 'Due' ? h`<button class="btn btn-outline btn-sm" data-act="markPaidManual" data-parent="${i.parentId}" data-id="${i.id}">Mark paid</button>` : '', 'act')}</tr>`), { plain: true, empty: 'No invoices yet — generate this month\u2019s above.' })}`);
 }, AR);
+Forms.billStart = async (f, v) => { const n = Math.round(+v.day); if (!showErrors(f, n >= 1 && n <= 28 ? {} : { day: 'Choose a day from 1 to 28.' })) return; await saveSettings({ billingMonthStart: n }, `Saved. Billing months now start on day ${n}.`); };
 Changes.invSearch = el => { UI.invq = el.value; render({ keepScroll: true }); };
 Actions.invRefresh = async () => { toast('Checking for new invoices…'); await mirrorAllInvoices(me()); render({ keepScroll: true }); toast('Up to date.'); };
 Forms.genInvoices = async (f, v) => {
@@ -590,4 +730,51 @@ Actions.testStorageProvider = async t => {
   const p = t.dataset.provider; toast('Testing connection…');
   const r = await api('storage-settings', { method: 'POST', body: { testProvider: p } });
   toast(r.ok ? `Success — a real test file was uploaded to ${STORAGE_LABELS[p]}.` : ((r.data && r.data.error) || 'Connection test failed.'));
+};
+
+/* ---- moderators (main admin only) ---- */
+/* Extra admin logins for staff, each limited to the areas ticked here. Moderators sign in
+   on the normal sign-in page with their email and password. */
+function permChecks(sel) { const on = new Set(sel || []); return h`<fieldset class="fs full"><legend>What can they use?</legend><div class="chk-grid">${Object.entries(ADMIN_PERM_LABELS).map(([k, l]) => h`<label class="check"><input type="checkbox" name="perm__${k}" ${on.has(k) ? raw('checked') : ''}><span>${l}</span></label>`)}</div><div class="hint">The dashboard is always available. Only you (the main admin) can manage moderators.</div></fieldset>`; }
+const permsFrom = v => Object.keys(ADMIN_PERM_LABELS).filter(k => v['perm__' + k]);
+function modForm(m) {
+  return h`<form data-form="modForm" data-id="${m ? m.id : ''}" novalidate><div class="form-grid">${fld({ name: 'name', label: 'Name', req: 1, value: m ? m.name : '' })}${m ? '' : h`${fld({ name: 'email', label: 'Email (used to sign in)', type: 'email', req: 1, hint: 'Use a different email from any parent or teacher account.' })}${fld({ name: 'password', label: 'Password', type: 'password', req: 1, full: 1, hint: 'At least 8 characters, including a number. Share it with them yourself.' })}`}
+    ${permChecks(m ? m.perms : ['enrolments', 'support'])}</div>
+    ${m ? h`<p class="form-note">Saving signs ${m.name} out, so the new permissions apply from their next sign-in.</p>` : ''}
+    <div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">${m ? 'Save' : 'Create moderator'}</button></div></form>`;
+}
+async function loadMods() { const r = await api('moderators'); UI.mods = r.ok ? r.data.moderators : []; UI.modsErr = r.ok ? '' : ((r.data && r.data.error) || 'Could not load moderators.'); }
+R('/admin/moderators', (p, q, u) => {
+  if (u.mod) return { redirect: '/admin' };
+  const mods = UI.mods;
+  const page = adminPage('Moderators', 'shield-check', 'Give staff their own admin login, limited to the areas you choose', h`
+  <div class="toolbar"><div class="grow"></div>${LIVE_BACKEND ? h`<button class="btn btn-pink" data-act="modNew">${ic('plus')}Add moderator</button>` : h`<span class="small muted">Connect the live backend to create moderator accounts.</span>`}</div>
+  ${!mods ? h`<p class="muted">Loading…</p>` : UI.modsErr ? h`<div class="alert alert-warn">${ic('alert-triangle')}<span>${UI.modsErr}</span></div>` : tableHTML(['Moderator', 'Can use', ''], mods.map(m => h`<tr>${td('Moderator', h`<strong>${m.name}</strong><br><span class="small muted">${m.email}</span>`)}${td('Can use', m.perms.length ? h`<div class="chips">${m.perms.map(k => chip(ADMIN_PERM_LABELS[k] || k, 'chip-blue'))}</div>` : h`<span class="muted">Dashboard only</span>`)}${td('', h`<div class="row" style="gap:6px;justify-content:flex-end"><button class="btn btn-outline btn-sm" data-act="modEdit" data-id="${m.id}">Edit</button><button class="btn btn-outline btn-sm" data-act="modPw" data-id="${m.id}">Reset password</button><button class="btn btn-danger btn-sm" data-act="modDel" data-id="${m.id}">Remove</button></div>`, 'act')}</tr>`), { plain: true, empty: 'No moderators yet.' })}
+  <p class="form-note">Moderators sign in on the normal sign-in page with their email and password. They share the MEA support inbox if you give them "Support queue & parent messages", and they'll also get the new-message emails for it.</p>`);
+  page.after = () => { if (LIVE_BACKEND) liveRefresh(loadMods()); };
+  return page;
+}, AR);
+Actions.modNew = () => openModal({ title: 'Add moderator', body: modForm(null) });
+Actions.modEdit = t => openModal({ title: 'Edit moderator', body: modForm((UI.mods || []).find(m => m.id === t.dataset.id)) });
+Forms.modForm = async (f, v) => {
+  const e = {}; if (!v.name || v.name.length < 2) e.name = 'Enter their name.';
+  if (!f.dataset.id) { if (!isEmail(v.email || '')) e.email = 'Enter a valid email address.'; if ((v.password || '').length < 8 || !/\d/.test(v.password)) e.password = 'Use at least 8 characters, including a number.'; }
+  if (!showErrors(f, e)) return;
+  const body = f.dataset.id ? { id: f.dataset.id, name: v.name, perms: permsFrom(v) } : { name: v.name, email: v.email, password: v.password, perms: permsFrom(v) };
+  const r = await api('moderators', { method: f.dataset.id ? 'PATCH' : 'POST', body });
+  if (!r.ok) { showErrors(f, { [(r.data && r.data.field) || 'name']: (r.data && r.data.error) || 'Could not save — please try again.' }); return; }
+  await loadMods(); closeModal(); toast(f.dataset.id ? 'Moderator saved.' : `Moderator account created for ${v.name}.`); render({ keepScroll: true });
+};
+Actions.modPw = t => { const m = (UI.mods || []).find(x => x.id === t.dataset.id); openModal({ title: 'Reset password', body: h`<p>Set a new password for <strong>${m.name}</strong>. They'll be signed out everywhere.</p><form data-form="modPwGo" data-id="${m.id}" novalidate>${fld({ name: 'password', label: 'New password', type: 'password', req: 1, auto: 'new-password', hint: 'At least 8 characters, including a number.' })}<div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">Set new password</button></div></form>` }); };
+Forms.modPwGo = async (f, v) => {
+  if (!showErrors(f, (v.password || '').length >= 8 && /\d/.test(v.password) ? {} : { password: 'Use at least 8 characters, including a number.' })) return;
+  const r = await api('moderators', { method: 'PATCH', body: { id: f.dataset.id, password: v.password } });
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not reset — please try again.'); return; }
+  closeModal(); toast('Password reset.');
+};
+Actions.modDel = t => { const m = (UI.mods || []).find(x => x.id === t.dataset.id); openModal({ title: 'Remove moderator', body: h`<p>Remove <strong>${m.name}</strong>'s moderator account? They'll be signed out and can't sign in again.</p>`, foot: h`<button class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-danger" data-act="modDelGo" data-id="${m.id}">Remove</button>` }); };
+Actions.modDelGo = async t => {
+  const r = await api('moderators', { method: 'DELETE', body: { id: t.dataset.id } });
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not remove — please try again.'); return; }
+  await loadMods(); closeModal(); toast('Moderator removed.'); render({ keepScroll: true });
 };

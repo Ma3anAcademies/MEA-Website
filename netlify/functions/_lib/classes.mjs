@@ -1,12 +1,10 @@
 import crypto from "node:crypto";
-import { getNamedStore } from "./store.mjs";
+import { getNamedStore, listJSON } from "./store.mjs";
 
 const store = () => getNamedStore("classes");
 
 export async function listClasses() {
-  const { blobs } = await store().list({ prefix: "cl:" });
-  const out = [];
-  for (const b of blobs) { const v = await store().get(b.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+  const out = await listJSON(store(), "cl:");
   return out;
 }
 export async function getClass(id) { return store().get(`cl:${id}`, { type: "json" }).catch(() => null); }
@@ -17,7 +15,7 @@ export async function createClass(data) {
     id, courseId: data.courseId, teacherId: data.teacherId || "",
     days: Array.isArray(data.days) ? data.days : [], term: data.term || "", startDate: data.startDate || "", endDate: data.endDate || "",
     capacity: +data.capacity || 8, meetingUrl: data.meetingUrl || "", feeOverride: data.feeOverride ?? null,
-    enrolOpen: data.enrolOpen !== false, status: data.status || "Running"
+    enrolOpen: data.enrolOpen !== false, status: data.status || "Running", ...(data.kind === "o2o" ? { kind: "o2o" } : {})
   };
   await store().setJSON(`cl:${id}`, cls);
   return cls;

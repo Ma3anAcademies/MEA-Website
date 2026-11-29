@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { promisify } from "node:util";
-import { getNamedStore } from "./store.mjs";
+import { getNamedStore, listJSON } from "./store.mjs";
 import { hex, normEmail, EMAIL, passwordProblem } from "./auth.mjs";
 import { emailConfigured } from "./email.mjs";
 
@@ -54,13 +54,7 @@ export async function getParentByEmail(email) {
 
 /** Admin-only: every parent account, without password fields. */
 export async function listAllParents() {
-  const { blobs } = await store().list({ prefix: "a:" });
-  const out = [];
-  for (const b of blobs) {
-    const v = await store().get(b.key, { type: "json" }).catch(() => null);
-    if (v) out.push({ id: v.id, name: v.name, email: v.email, phone: v.phone, whatsapp: v.whatsapp || "", createdAt: v.createdAt, verified: v.verified });
-  }
-  return out;
+  return (await listJSON(store(), "a:")).map((v) => ({ id: v.id, name: v.name, email: v.email, phone: v.phone, whatsapp: v.whatsapp || "", createdAt: v.createdAt, verified: v.verified }));
 }
 
 export async function changeParentPassword(id, current, next) {
@@ -144,4 +138,13 @@ export async function consumeResetToken(token, newPassword) {
   const updated = { ...account, salt: salt.toString("hex"), hash: (await scrypt(String(newPassword), salt, 64)).toString("hex"), epoch: account.epoch + 1, verified: true };
   await putAccount(updated);
   return { account: updated };
+}
+
+/** Admin-only: permanently removes a parent's sign-in account (record + email index). */
+export async function deleteParentAccount(id) {
+  const a = await getAccount(id);
+  if (!a) return { error: "That parent account wasn't found." };
+  await store().delete(`a:${id}`);
+  await store().delete(`e:${hex(normEmail(a.email))}`);
+  return { ok: true, account: a };
 }

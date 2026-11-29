@@ -1,6 +1,7 @@
 import { readToken } from "./_lib/auth.mjs";
 import { getParent } from "./_lib/parents.mjs";
 import { getTeacher } from "./_lib/teachers.mjs";
+import { getModerator } from "./_lib/moderators.mjs";
 import { emailConfigured } from "./_lib/email.mjs";
 import { stripeConfigured } from "./_lib/stripe.mjs";
 import { json } from "./_lib/http.mjs";
@@ -11,6 +12,12 @@ export default async (req) => {
   if (!payload) return json({ user: null, emailConfigured: emailOn, paymentsConfigured: paymentsOn });
 
   if (payload.role === "admin") {
+    if (payload.mod) {
+      // A moderator: still exists, and not signed out by a password/permission change?
+      const m = await getModerator(payload.mod);
+      if (!m || m.epoch !== payload.epoch) return json({ user: null, emailConfigured: emailOn, paymentsConfigured: paymentsOn });
+      return json({ user: { role: "admin", id: "admin", name: m.name, email: m.email, mod: true, perms: m.perms }, emailConfigured: emailOn, paymentsConfigured: paymentsOn });
+    }
     return json({ user: { role: "admin", id: "admin", name: payload.name, email: "" }, emailConfigured: emailOn, paymentsConfigured: paymentsOn });
   }
   if (payload.role === "teacher") {

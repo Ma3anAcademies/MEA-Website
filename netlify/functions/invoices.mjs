@@ -1,7 +1,10 @@
 import { readToken } from "./_lib/auth.mjs";
 import { listForParent, listAll, createInvoice, markPaid } from "./_lib/invoices.mjs";
 import { listChildren, listAllChildren } from "./_lib/children.mjs";
-import { listEnrolments, markCustomBilled } from "./_lib/enrolments.mjs";
+import { listEnrolments, markCustomBilled, setEnrolmentFlags } from "./_lib/enrolments.mjs";
+import { listTeachers } from "./_lib/teachers.mjs";
+import { freeLessonEligible, minusOneLesson } from "./_lib/freelesson.mjs";
+import { adminCan } from "./_lib/auth.mjs";
 import { listCourses } from "./_lib/courses.mjs";
 import { listClasses } from "./_lib/classes.mjs";
 import { periodTotal } from "./_lib/pricing.mjs";
@@ -13,13 +16,13 @@ export default async (req) => {
   if (!payload) return err(401, "Sign in first.");
 
   if (req.method === "GET") {
-    if (payload.role === "admin") return json({ invoices: await listAll() });
+    if (payload.role === "admin") return (await adminCan(payload, "invoices")) ? json({ invoices: await listAll() }) : err(403, "Your account doesn't have access to this area.");
     if (payload.role !== "parent") return err(403, "Not available for this account type.");
     return json({ invoices: await listForParent(payload.id) });
   }
 
   if (req.method === "POST") {
-    if (payload.role !== "admin") return err(403, "Only admin can create invoices.");
+    if (payload.role !== "admin" || !(await adminCan(payload, "invoices"))) return err(403, "Only admin can create invoices.");
     let body; try { body = await req.json(); } catch { return err(400, "Invalid request."); }
 
     if (body.generateForPeriod) {
@@ -28,7 +31,8 @@ export default async (req) => {
       // Fees are per lesson: each enrolment's own billing-period choice ("month" or "term",
       // picked by the family at enrolment) decides how many of that class's real weekly
       // lessons the invoice line covers.
-      const [allEnrolments, allChildren, allClasses, allCourses, prices] = await Promise.all([listEnrolments(), listAllChildren(), listClasses(), listCourses(), getPricing()]);
+      const [allEnrolments, allChildren, allClasses, allCourses, prices, teachers] = await Promise.all([listEnrolments(), listAllChildren(), listClasses(), listCourses(), getPricing(), listTeachers()]);
+      const flagUpdates = [];
       const active = allEnrolments.filter((e) => e.status === "Active");
       const byParent = new Map();
       const customBilledIds = [];
@@ -41,11 +45,17 @@ export default async (req) => {
         const cls = allClasses.find((c) => c.id === e.classId); if (!cls) continue;
         const course = allCourses.find((c) => c.id === cls.courseId); if (!course) continue;
         const period = e.billingPeriod === "term" ? "term" : e.billingPeriod === "custom" ? "custom" : "month";
-        const { feePerLesson, lessons, total: rawTotal } = periodTotal(cls, course, period, null, e, prices);
+        const { feePerLesson, lessons, total: grossTotal } = periodTotal(cls, course, period, null, e, prices);
+        if (lessons < 1) continue; // nothing left to teach in this period
+        // First lesson with each teacher is free (see _lib/freelesson.mjs).
+        const free = freeLessonEligible(e, cls, allEnrolments, allClasses);
+        const teacher = free ? teachers.find((t) => t.id === cls.teacherId) : null;
+        const rawTotal = free ? minusOneLesson(grossTotal, feePerLesson, lessons) : grossTotal;
         const bundlePct = Math.max(0, Math.min(100, Number(e.bundleDiscountPct) || 0));
         const total = bundlePct ? Math.round(rawTotal * (1 - bundlePct / 100) * 100) / 100 : rawTotal;
         const periodLabel = period === "term" ? "this term" : period === "custom" ? "one-off block" : "this month";
-        const desc = `${course.title} (${lessons} lesson${lessons === 1 ? "" : "s"} × £${feePerLesson.toFixed(2)}, ${periodLabel}${bundlePct ? `, ${bundlePct}% multi-course discount applied` : ""})`;
+        const desc = `${course.title} (${lessons} lesson${lessons === 1 ? "" : "s"} × £${feePerLesson.toFixed(2)}, ${periodLabel}${free ? `, first lesson${teacher ? " with " + teacher.name : ""} free` : ""}${bundlePct ? `, ${bundlePct}% multi-course discount applied` : ""})`;
+        if (!e.firstBilled || free) flagUpdates.push([e.id, { firstBilled: true, ...(free ? { freeLessonApplied: true } : {}) }]);
         const list = byParent.get(child.parentId) || []; list.push({ child: child.first, desc, amount: total }); byParent.set(child.parentId, list);
         if (period === "custom") customBilledIds.push(e.id);
       }
@@ -57,6 +67,7 @@ export default async (req) => {
         if (invoice) created.push(invoice);
       }
       await Promise.all(customBilledIds.map((id) => markCustomBilled(id)));
+      await Promise.all(flagUpdates.map(([id, flags]) => setEnrolmentFlags(id, flags)));
       return json({ created: created.length });
     }
 
@@ -66,7 +77,7 @@ export default async (req) => {
   }
 
   if (req.method === "PATCH") {
-    if (payload.role !== "admin") return err(403, "Only admin can update invoices.");
+    if (payload.role !== "admin" || !(await adminCan(payload, "invoices"))) return err(403, "Only admin can update invoices.");
     let body; try { body = await req.json(); } catch { return err(400, "Invalid request."); }
     if (!body.parentId || !body.id) return err(400, "Missing invoice.");
     const { invoice, error } = await markPaid(body.parentId, body.id, { manual: true });

@@ -1,20 +1,16 @@
 import crypto from "node:crypto";
-import { getNamedStore } from "./store.mjs";
+import { getNamedStore, listJSON } from "./store.mjs";
 import { getEnrolment, setEnrolmentStatus } from "./enrolments.mjs";
 
 const store = () => getNamedStore("invoices");
 const key = (parentId, id) => `i:${parentId}:${id}`;
 
 export async function listForParent(parentId) {
-  const { blobs } = await store().list({ prefix: `i:${parentId}:` });
-  const out = [];
-  for (const b of blobs) { const v = await store().get(b.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+  const out = await listJSON(store(), `i:${parentId}:`);
   return out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 export async function listAll() {
-  const { blobs } = await store().list({ prefix: "i:" });
-  const out = [];
-  for (const b of blobs) { const v = await store().get(b.key, { type: "json" }).catch(() => null); if (v) out.push(v); }
+  const out = await listJSON(store(), "i:");
   return out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 export async function getInvoice(parentId, id) { return store().get(key(parentId, id), { type: "json" }).catch(() => null); }
@@ -54,4 +50,9 @@ export async function markPaid(parentId, id, { manual } = {}) {
     }
   }
   return { invoice: updated };
+}
+/** Deletes a parent's unpaid invoices (paid ones are kept as financial records). */
+export async function deleteUnpaidForParent(parentId) {
+  const mine = await listForParent(parentId);
+  await Promise.all(mine.filter((i) => i.status !== "Paid").map((i) => store().delete(key(parentId, i.id))));
 }

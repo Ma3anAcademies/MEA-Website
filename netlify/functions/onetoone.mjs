@@ -1,4 +1,4 @@
-import { readToken } from "./_lib/auth.mjs";
+import { readToken, adminCan } from "./_lib/auth.mjs";
 import { listO2O, getO2O, createO2O, updateO2O } from "./_lib/onetoone.mjs";
 import { listChildren } from "./_lib/children.mjs";
 import { json, err } from "./_lib/http.mjs";
@@ -38,6 +38,7 @@ export default async (req) => {
       return json({ request });
     }
     if (payload.role !== "admin") return err(403, "Only admin can manage requests.");
+    if (!(await adminCan(payload, "enrolments"))) return err(403, "Your account doesn't have access to this area.");
     const { request, error } = await updateO2O(existing.id, { status: body.status, note: body.note, classId: body.classId, enrolmentId: body.enrolmentId, teacherId: body.teacherId });
     if (error) return err(400, error);
     return json({ request });

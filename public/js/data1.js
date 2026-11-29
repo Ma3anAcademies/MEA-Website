@@ -91,20 +91,6 @@ const TOPICS = {
   history: { e: 'Thematic study|Historic environment|Period study|Modern depth study|Source analysis|Essay writing & exam technique' }
 };
 
-const TEACHERS = [
-  { id: 't_hassan', name: 'Mr. Hassan Ali', subjects: 'Mathematics', levels: 'KS1 – GCSE', boards: 'Edexcel', qual: 'BSc Mathematics, PGCE • 9 years teaching', bio: 'Hassan makes maths feel achievable. He breaks topics into clear steps and celebrates every breakthrough.' },
-  { id: 't_ibrahim', name: 'Mr. Ibrahim Yusuf', subjects: 'Mathematics', levels: 'GCSE – A-Level', boards: 'AQA, Edexcel', qual: 'MSc Mathematics, QTS • 11 years teaching', bio: 'Ibrahim specialises in exam technique and helps students turn understanding into top marks.' },
-  { id: 't_aisha', name: 'Ms. Aisha Rahman', subjects: 'Science, Biology, Chemistry, Physics', levels: 'KS3 – GCSE', boards: 'AQA', qual: 'BSc Biochemistry, PGCE • 8 years teaching', bio: 'Aisha brings science to life with practical examples and encourages students to ask why.' },
-  { id: 't_karim', name: 'Dr. Karim Sheikh', subjects: 'Biology, Chemistry, Physics', levels: 'A-Level', boards: 'AQA, OCR', qual: 'PhD Physics, PGCE • 12 years teaching', bio: 'Karim guides sixth-form students through demanding content with calm, structured teaching.' },
-  { id: 't_liam', name: 'Mr. Liam Turner', subjects: 'English', levels: 'KS1 – GCSE', boards: 'AQA', qual: 'BA English Literature, PGCE • 10 years teaching', bio: 'Liam helps students find their voice, from first stories to confident essay writing.' },
-  { id: 't_omar', name: 'Mr. Omar Farooq', subjects: 'Computing, Computer Science', levels: 'KS2 – A-Level', boards: 'OCR', qual: 'BSc Computer Science, PGCE • 7 years teaching', bio: 'Omar teaches programming through projects so students build real skills and confidence.' },
-  { id: 't_sarah', name: 'Ms. Sarah Bennett', subjects: 'French', levels: 'KS3 – GCSE', boards: 'AQA', qual: 'BA Modern Languages, PGCE • 8 years teaching', bio: 'Sarah builds speaking confidence early, with plenty of conversation practice in every lesson.' },
-  { id: 't_layla', name: 'Ms. Layla Khan', subjects: 'Arabic', levels: 'KS2 – KS3', boards: '', qual: 'BA Arabic, TEFL • 6 years teaching', bio: 'Layla nurtures a love of Arabic through reading, handwriting and lively conversation.' },
-  { id: 't_reid', name: 'Mr. Callum Reid', subjects: 'Mathematics, Physics, Computing', levels: 'Primary – Advanced Higher', boards: 'SQA', qual: 'MPhys, PGDE (Scotland) • 10 years teaching', bio: 'Callum is a specialist in the Scottish curriculum and SQA assessment.' },
-  { id: 't_fiona', name: 'Ms. Fiona MacLeod', subjects: 'English, Biology, Chemistry, Science', levels: 'Primary – Higher', boards: 'SQA', qual: 'MA English, PGDE (Scotland) • 13 years teaching', bio: 'Fiona supports learners across Scottish pathways with warm, exam-focused teaching.' },
-  { id: 't_priya', name: 'Ms. Priya Nair', subjects: 'Business, History', levels: 'GCSE', boards: 'Edexcel', qual: 'BA History, PGCE • 6 years teaching', bio: 'Priya helps students structure strong arguments and revise smartly for essay-based subjects.' }
-];
-
 /* course catalogue: [key, system, level, subject, board, tier, fee/month, sessions[[dow,start,end]], teacher, seats filled, options] */
 const CAT_ROWS = [];
 function C(k, sys, lv, sub, board, tier, fee, sess, t, fill, o = {}) { CAT_ROWS.push({ k, sys, lv, sub, board, tier, fee, sess, t, fill, cap: 8, ...o }); }

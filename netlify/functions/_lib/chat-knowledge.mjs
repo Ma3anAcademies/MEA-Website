@@ -14,9 +14,13 @@ Students need a device with a camera and microphone, a stable internet connectio
 Accounts are for PARENTS. A parent account manages all their children. Students do not have their own logins. Teachers have separate accounts.
 
 TWO WAYS TO LEARN
-Group sessions: live small-group classes at fixed weekly times. The parent picks a subject, chooses "Group sessions", and sees every current time slot for that course, then requests a place in the one they prefer.
-One-to-one lessons: a tutor just for the child. The parent picks the subject, chooses "One-to-one", and ticks every time they are free (Monday to Friday and Sunday, 5pm to 10pm; no Saturdays). The more slots ticked, the easier it is to match a tutor. This is a request, not an instant booking: MEA picks a teacher and a weekly time from the ticked slots, the lesson appears in the timetable, and a first-payment invoice is sent. The parent can see the request on My Courses and cancel it while it is still awaiting arrangement.
-Both start from My MEA > Find a Course, or by pressing Enrol on any course. Enrol always asks Group or One-to-one first.
+Group sessions: live small-group classes at fixed weekly times. The parent picks a subject, chooses "Group sessions", and sees every current time slot for that course with its day, time, teacher's name, price and how many places are left, then requests a place in the one they prefer.
+One-to-one lessons: a tutor just for the child. The parent picks the subject, chooses "One-to-one", and ticks every time they are free from the weekly times MEA offers (MEA chooses which days and hours are available, which can include Saturdays; the form shows them, and the lesson length). Do not state specific one-to-one times; say they are shown on the request form. The more slots ticked, the easier it is to match a tutor. This is a request, not an instant booking: MEA picks a teacher and a weekly time from the ticked slots, the lesson appears in the timetable, and a first-payment invoice is sent. The parent can see the request on My Courses and cancel it while it is still awaiting arrangement.
+Both start from My MEA > Find a Course, or by pressing Enrol on any course. Enrol always asks Group or One-to-one first, in the same pop-up everywhere.
+Teachers: the teacher's name is shown on each class when choosing a course ("Teacher to be confirmed" if not yet assigned). Their qualifications are shown on the course page when MEA has published their profile.
+
+FIRST LESSON FREE
+A child's first lesson with each teacher is free. If the child has never had a class with that teacher, one lesson's fee comes off the first invoice for that class automatically (the enrolment summary shows "First lesson free"). It applies once per child per teacher, for group and one-to-one lessons. If a first invoice would be £0 (for example a single free lesson), the place is confirmed straight away with nothing to pay.
 
 HOW TO SIGN UP AND ENROL (step by step)
 1. Create a parent account (Create Parent Account). Enter name, email, UK phone number and a password (at least 8 characters including a number), and accept the Terms and Privacy Policy. Verify the email from the message sent.
@@ -34,7 +38,7 @@ Parents cannot delete or remove a child profile themselves. To remove a child (f
 
 PAYING AND FEES
 Pay at My MEA > Payments. Invoices are listed with their status (Due or Paid); open one (View Invoice) to see the breakdown and pay. Card payments are processed securely by Stripe when online payment is switched on. Bank transfer or other methods can be arranged by contacting MEA, and MEA marks the invoice as paid when the money arrives. Do not send card details in chat.
-Fees are per lesson and depend on the level, and on whether it is group or one-to-one. Prices are visible to signed-in parents on each course and class card. Billing is monthly, termly or a custom block of lessons, chosen at enrolment. Payment is due in advance, before lessons.
+Fees are per lesson and depend on the level, and on whether it is group or one-to-one. Prices are visible to signed-in parents on each course and class card. Billing is monthly, termly or a custom block of lessons, chosen at enrolment. "Monthly" covers the lessons from today to the end of the current billing month (MEA sets the day each billing month starts). Payment is due in advance, before lessons. The first lesson with each teacher is free (see above).
 A sibling discount and a multi-course discount may apply (the current amounts are given below if they are set). They are applied automatically when enrolling.
 If a payment fails or an invoice looks wrong, contact the team through Help & Support (Payments topic) with the invoice number.
 Receipts and invoices stay in Payments.
@@ -58,7 +62,7 @@ Timetable changes are updated in My MEA and families get a notification and an e
 
 MESSAGES, NOTIFICATIONS, ACCOUNT
 Messages: My MEA > Messages. Parents can message the MEA team and their child's assigned teachers. There is no private messaging between teachers and students, for safeguarding.
-New-message emails: when someone sends a parent a message in My MEA, the parent gets an email saying they have a new message (the message itself is read after signing in; no more than one email per conversation every 10 minutes). It can be turned off in Settings > Notifications > Messages. Teachers get the same email when a parent messages them.
+New-message emails: when someone sends a parent a message in My MEA, the parent gets an email showing who it is from and the message itself, with an "Open in Messages" button that opens that conversation (after signing in if needed). Replies should be sent in My MEA, not by replying to the email. It can be turned off in Settings > Notifications > Messages. Teachers and the MEA team get the same email when a parent messages them.
 Notifications: My MEA > Notifications lists updates (enrolment decisions, invoices, timetable changes, announcements).
 Account Settings (My MEA > Settings) has four tabs: Profile (name, phone, WhatsApp), Security (change password), Notifications (email, messages, class and homework reminders, announcements), Privacy & consent (marketing emails on or off).
 Changing the email address on an account: contact the team.

@@ -18,7 +18,13 @@ const SITE = {
   multiCourseLessons: 0,           // total lessons across a selection needed to unlock the discount below; 0 = off
   multiCourseDiscount: 10,         // % applied once a selection reaches multiCourseLessons
   levelPrices: {},                 // { levelId: { group, one2one } } £ per lesson, set in Admin → Courses; synced from the server
-  previewBuild: true               // shows the "sample content" note in the footer
+  /* These five are set in the admin portal and synced from the server for everyone signed in: */
+  o2oSlots: [0, 1, 2, 3, 4, 5].flatMap(d => [17, 18, 19, 20, 21].map(h => d + '-' + h)), // one-to-one times families may tick ("<day>-<hour>")
+  lessonLength: { group: 60, o2o: 60 }, // minutes, for new classes and "apply to all"
+  minStudents: 2,                  // a group class stays hidden from its teacher until this many students are enrolled
+  billingMonthStart: 1,            // day of the month each family billing month starts
+  wageMonthStart: 1,               // day of the month each teacher pay month starts
+  previewBuild: false              // shows the "sample content" note in the footer
 };
 /* Every field above is a fallback default only. Once the site loads, Admin → Setup &
    Integrations → Site Details overwrites these from saved settings (S.settings), so
@@ -72,6 +78,16 @@ const dowOf = iso => new Date(iso + 'T12:00:00Z').getUTCDay();
 const mondayOf = iso => { const d = dowOf(iso); return isoAdd(iso, d === 0 ? -6 : 1 - d); };
 /** Last day (as ISO) of the calendar month containing iso — e.g. 2026-02-10 -> 2026-02-28. */
 const endOfMonthISO = iso => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() + 1, 0); return d.toISOString().slice(0, 10); };
+/** A "month" that starts on day `startDay` (1-28) rather than the 1st — used for the
+    billing month (families) and the pay month (teachers), each set by admin.
+    periodMonth(iso, d) -> { start, end } of the period containing iso; shift moves it by whole months. */
+function periodMonth(iso, startDay = 1, shift = 0) {
+  const sd = Math.max(1, Math.min(28, Math.round(+startDay) || 1)), d = new Date(iso + 'T12:00:00Z');
+  const start = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - (d.getUTCDate() >= sd ? 0 : 1) + shift, sd, 12));
+  const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, sd, 12)); end.setUTCDate(end.getUTCDate() - 1);
+  return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+}
+const periodLabel = (p, sd) => (+sd || 1) === 1 ? fmtDate(p.start, 'my') : `${fmtDate(p.start, 'dm')} – ${fmtDate(p.end, 'dmy')}`;
 const daysBetween = (a, b) => Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5);
 function fmtDate(iso, style = 'short') {
   const d = new Date(iso + 'T12:00:00Z'), w = DS[d.getUTCDay()], dd = d.getUTCDate(), m = d.getUTCMonth(), y = d.getUTCFullYear();
