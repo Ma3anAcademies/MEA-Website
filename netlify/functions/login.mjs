@@ -3,6 +3,8 @@ import { verifyTeacherLogin } from "./_lib/teachers.mjs";
 import { adminConfigured, verifyAdminLogin, signToken, sessionCookie, SESSION_SECONDS } from "./_lib/auth.mjs";
 import { moderatorIdForEmail, getModerator, checkModeratorPassword } from "./_lib/moderators.mjs";
 import { clientIp, lockStatus, recordFailure, clearFailures, tooMany } from "./_lib/ratelimit.mjs";
+import { teacherView } from "./_lib/teacher-view.mjs";
+import { rememberOrigin } from "./_lib/prefs.mjs";
 import { json, err } from "./_lib/http.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -39,6 +41,7 @@ export default async (req, context) => {
     return err(401, "That email and password don't match. Check them and try again, or reset your password.");
   }
   if (status.rec) await clearFailures("login", ip);
+  await rememberOrigin(new URL(req.url).origin); // for links in emails sent by the daily job
 
   if (account && !account.verified) {
     return err(403, "Please confirm your email address before signing in. Check your inbox for the verification link, or request a new one.", { needsVerification: true, email: account.email });
@@ -54,7 +57,7 @@ export default async (req, context) => {
   }
   if (!account && teacher) {
     const token = signToken({ role: "teacher", id: teacher.id, name: teacher.name, email: teacher.email, epoch: teacher.epoch, exp: Math.floor(Date.now() / 1000) + SESSION_SECONDS });
-    return json({ ok: true, user: { role: "teacher", id: teacher.id, name: teacher.name, email: teacher.email, subjects: teacher.subjects, levels: teacher.levels, boards: teacher.boards, qual: teacher.qual, bio: teacher.bio, publish: teacher.publish } }, 200, { "set-cookie": sessionCookie(req, token, SESSION_SECONDS) });
+    return json({ ok: true, user: await teacherView(teacher) }, 200, { "set-cookie": sessionCookie(req, token, SESSION_SECONDS) });
   }
   const token = signToken({ role: "parent", id: account.id, name: account.name, email: account.email, epoch: account.epoch, exp: Math.floor(Date.now() / 1000) + SESSION_SECONDS });
   return json(

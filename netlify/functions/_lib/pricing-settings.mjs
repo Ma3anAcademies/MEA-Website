@@ -15,6 +15,11 @@ const DEFAULTS = {
   minStudents: 2,                         // a group class is hidden from its teacher until this many have enrolled
   billingMonthStart: 1,                   // day of the month a family's billing month starts
   wageMonthStart: 1,                      // day of the month a teacher's pay month starts
+  holidays: [],                           // [{ from, to, name }] — no lessons, billing or pay on these dates
+  autoInvoices: false,                    // create each family's monthly invoice automatically on the billing day
+  releaseUnpaidDays: 0,                   // free up a held place if its first invoice is this many days overdue (0 = never)
+  teachersSeePay: false,                  // teachers see their own hours and pay on their dashboard
+  wagesFrom: "timetable",                 // "timetable" (every finished lesson) or "attendance" (lessons with attendance taken)
 };
 
 /** Server-side settings shared by every visitor: lesson prices and discounts, plus
@@ -62,6 +67,11 @@ export async function savePricing(body) {
     minStudents: body.minStudents !== undefined ? num(Math.round(body.minStudents), 1, 30) ?? cur.minStudents : cur.minStudents,
     billingMonthStart: body.billingMonthStart !== undefined ? num(Math.round(body.billingMonthStart), 1, 28) ?? cur.billingMonthStart : cur.billingMonthStart,
     wageMonthStart: body.wageMonthStart !== undefined ? num(Math.round(body.wageMonthStart), 1, 28) ?? cur.wageMonthStart : cur.wageMonthStart,
+    holidays: Array.isArray(body.holidays) ? body.holidays.filter((x) => x && /^\d{4}-\d{2}-\d{2}$/.test(x.from) && /^\d{4}-\d{2}-\d{2}$/.test(x.to || x.from)).map((x) => ({ from: x.from, to: (x.to || x.from) < x.from ? x.from : (x.to || x.from), name: String(x.name || "Holiday").slice(0, 80) })).slice(0, 60) : cur.holidays || [],
+    autoInvoices: body.autoInvoices !== undefined ? !!body.autoInvoices : !!cur.autoInvoices,
+    releaseUnpaidDays: body.releaseUnpaidDays !== undefined ? num(Math.round(body.releaseUnpaidDays), 0, 60) ?? 0 : cur.releaseUnpaidDays || 0,
+    teachersSeePay: body.teachersSeePay !== undefined ? !!body.teachersSeePay : !!cur.teachersSeePay,
+    wagesFrom: body.wagesFrom !== undefined ? (body.wagesFrom === "attendance" ? "attendance" : "timetable") : cur.wagesFrom || "timetable",
     updatedAt: Date.now(),
   };
   await store().setJSON(KEY, next);
@@ -72,4 +82,5 @@ export async function savePricing(body) {
 export const SETTING_PERMS = {
   levelPrices: "courses", multiCourseLessons: "setup", multiCourseDiscount: "setup", siblingDiscount: "setup",
   o2oSlots: "classes", lessonLength: "classes", minStudents: "classes", billingMonthStart: "invoices", wageMonthStart: "wages",
+  holidays: "classes", autoInvoices: "invoices", releaseUnpaidDays: "invoices", teachersSeePay: "wages", wagesFrom: "wages",
 };

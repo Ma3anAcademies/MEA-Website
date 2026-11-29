@@ -17,7 +17,7 @@ function familySessions(u, kidId, from, to) {
   const out = []; const now = ukNow();
   S.enrolments.filter(e => e.status === 'Active').forEach(e => {
     const k = childById(e.childId); if (!k || k.parentId !== u.id || (kidId && kidId !== 'all' && k.id !== kidId)) return;
-    const cl = classById(e.classId); classSessions(cl, from, to).forEach(s => out.push({ s, k, cl, co: clsCourse(cl), e }));
+    const cl = classById(e.classId); classSessions(cl, from, to).forEach(s => { if (!enrolSkips(e, s.date)) out.push({ s, k, cl, co: clsCourse(cl), e }); });
   });
   return out.sort((a, b) => (a.s.date + a.s.start).localeCompare(b.s.date + b.s.start));
 }
@@ -44,6 +44,7 @@ R('/my-mea', (p, q, u) => {
     <div class="kids"><div class="welcome"><h2>Welcome back, ${u.name.split(' ')[0]}!</h2><p class="muted mb0">Here’s what’s happening with your children today.</p></div>
       ${ks.map((k, i) => h`<div class="kid kc-${kidColor(i)}"><div class="top">${avatar(k.first, i)}<div><h3>${k.first}</h3><div class="yr">${k.stage}</div></div></div><div class="cnt">${plural(courseCount(k), 'course')}</div><div class="foot"><a class="btn btn-outline btn-sm btn-block" href="#/my-mea/children/${k.id}">View Profile</a></div></div>`)}
       <a class="kid-add" href="#/my-mea/children/add"><span class="ico">${ic('plus')}</span>Add Child</a></div>
+    ${parentChecklist(u, ks)}
     ${pending || due ? h`<div class="stack" style="margin-bottom:20px">${pending ? h`<div class="alert alert-warn">${ic('clock')}<span><strong>${plural(pending, 'enrolment')} awaiting confirmation.</strong> We’ll notify you as soon as your place is confirmed. <a href="#/my-mea/courses">View My Courses</a></span></div>` : ''}${due ? h`<div class="alert alert-info">${ic('credit-card')}<span><strong>${due.period} invoice due ${fmtDate(due.due, 'dmy')}.</strong> <a href="#/my-mea/payments">View Payments</a></span></div>` : ''}</div>` : ''}
     <div class="cols-2"><div class="stack">
       <section class="panel" aria-labelledby="d-up"><h2 id="d-up"><span class="l">${ic('calendar')}This week</span><a href="#/my-mea/timetable">View Full Timetable</a></h2>
@@ -56,6 +57,22 @@ R('/my-mea', (p, q, u) => {
       <section class="panel" aria-labelledby="d-hw"><h2 id="d-hw"><span class="l">${ic('pencil')}Homework to do</span><a href="#/my-mea/homework">View Homework</a></h2>${hwPending.length ? h`<div class="list">${hwPending.map(x => { const st = hwStatus(x.hw, x.k.id); return h`<a class="li" href="#/my-mea/homework/${x.hw.id}${qs({ child: x.k.id })}" style="text-decoration:none;color:inherit"><div class="grow"><div class="t">${x.hw.title}</div><div class="s">${x.k.first} · due ${fmtDate(x.hw.due)}</div></div>${statusChip(st)}</a>`; })}</div>` : raw('<p class="muted">No homework due right now.</p>')}</section></div></div>`
   };
 }, PR);
+
+/* "What happens next": the steps to a first lesson, ticked off as the family does them.
+   Hidden once a child has an active place and a lesson has gone by. */
+function parentChecklist(u, ks) {
+  const en = S.enrolments.filter(e => ks.some(k => k.id === e.childId)), act = en.filter(e => e.status === 'Active');
+  const requested = en.some(e => !['Withdrawn', 'Cancelled', 'Declined'].includes(e.status)), awaiting = en.find(e => e.status === 'Awaiting Payment');
+  const nx = act.map(e => nextSession(classById(e.classId))).filter(Boolean).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))[0];
+  const hadLesson = act.some(e => { const cl = classById(e.classId); return classSessions(cl, isoAdd(todayISO(), -60), todayISO()).some(s => !isFuture(s)); });
+  if (hadLesson) return '';
+  const steps = [
+    [true, 'Add your child', 'Done'],
+    [requested, 'Request a course', requested ? 'Done' : h`<a href="#/my-mea/courses/find">Find a course</a> — the first lesson with each teacher is free`],
+    [act.length > 0, 'Place confirmed', act.length ? 'Done' : awaiting ? h`Reserved — <a href="#/my-mea/payments">pay the first invoice</a> to confirm` : requested ? 'MEA is checking your request and will email you' : 'After you request a course'],
+    [false, 'First lesson', nx ? h`${whenText(nx)} — the join link appears in your <a href="#/my-mea/timetable">timetable</a>` : 'Shown here once a place is confirmed']];
+  return h`<section class="panel" style="margin-bottom:20px"><h2><span class="l">${ic('check-square')}What happens next</span></h2><ol class="list" style="list-style:none;padding:0;margin:0">${steps.map(([done, t, s], i) => h`<li class="li"><span class="ico ${done ? 'c-green' : 'c-blue'}" style="flex:none">${done ? ic('check') : raw(String(i + 1))}</span><div class="grow"><div class="t">${t}</div><div class="s">${s}</div></div></li>`)}</ol></section>`;
+}
 
 /* ---------------- My Children ---------------- */
 R('/my-mea/children', (p, q, u) => {
@@ -125,7 +142,7 @@ R('/my-mea/children/:id', (p, q, u) => {
   return {
     title: k.first, shell: 'parent', ptitle: k.first, psub: `${k.stage} · ${SYS[k.sys].short}`, body: h`
     ${q.new ? h`<div class="alert alert-ok" style="margin-bottom:20px">${ic('check-circle')}<span><strong>${k.first} has been added.</strong> Next, find classes that suit ${k.first}’s year and subjects.</span><a class="btn btn-pink btn-sm" style="margin-left:auto" href="#/my-mea/courses/find${qs({ child: k.id })}">Find Available Courses</a></div>` : ''}
-    <div class="cols-2b"><div class="panel"><h2><span class="l">${avatar(k.first, i)}Profile</span><a href="#/my-mea/children/${k.id}/edit">Edit</a></h2><dl class="kv"><dt>Name</dt><dd>${k.first} ${k.last}</dd><dt>Education system</dt><dd>${SYS[k.sys].name}</dd><dt>School year</dt><dd>${k.stage} (${levelName(lv)})</dd>${k.dob ? h`<dt>Date of birth</dt><dd>${fmtDate(k.dob, 'dmy')}</dd>` : ''}${k.school ? h`<dt>School</dt><dd>${k.school}</dd>` : ''}<dt>Status</dt><dd>${statusChip(k.status)}</dd></dl></div>
+    <div class="cols-2b"><div class="panel"><h2><span class="l">${avatar(k.first, i)}Profile</span><a href="#/my-mea/children/${k.id}/edit">Edit</a></h2><dl class="kv"><dt>Name</dt><dd>${k.first} ${k.last}</dd><dt>Education system</dt><dd>${SYS[k.sys].name}</dd><dt>School year</dt><dd>${k.stage} (${levelName(lv)})</dd>${k.dob ? h`<dt>Date of birth</dt><dd>${fmtDate(k.dob, 'dmy')}</dd>` : ''}${k.school ? h`<dt>School</dt><dd>${k.school}</dd>` : ''}<dt>Status</dt><dd>${statusChip(k.status)}</dd></dl>${LIVE_BACKEND ? h`<button class="btn btn-ghost btn-sm" style="color:var(--danger,#b42318);margin-top:10px" data-act="removeKid" data-id="${k.id}">${ic('trash')}Remove ${k.first} from my account</button>` : ''}</div>
       <div class="panel"><h2><span class="l">${ic('book-open')}Courses</span><a href="#/my-mea/courses/find${qs({ child: k.id })}">Find courses</a></h2>${en.length ? h`<div class="list">${en.map(e => { const cl = classById(e.classId), co = clsCourse(cl); return h`<div class="li">${svcIcon(co.subject)}<div class="grow"><div class="t">${co.title}</div><div class="s">${schedText(cl).short}</div></div>${statusChip(e.status)}</div>`; })}</div>` : raw('<p class="muted">No courses yet.</p>')}</div></div>
     ${rec.length ? h`<section style="margin-top:22px"><h2 style="font-size:1.25rem">Available courses for ${k.first}</h2><div class="grid g3">${rec.map(cl => classCard(cl, u))}</div><p style="margin-top:14px"><a class="btn btn-outline" href="#/my-mea/courses/find${qs({ child: k.id })}">See all courses for ${k.first}</a></p></section>` : ''}`
   };
@@ -159,16 +176,15 @@ R('/my-mea/courses/find', (p, q, u) => {
   const subs = [...new Set(base.map(c => clsCourse(c).subject))].map(subj), boards = [...new Set(base.map(c => clsCourse(c).board).filter(Boolean))];
   if (F.subject && !subs.some(s => s.id === F.subject)) { F.subject = ''; F.mode = ''; }
   if (F.board && !boards.includes(F.board)) F.board = '';
-  const list = findClasses({ sys: kid.sys, level: F.all ? '' : lv, subject: F.subject || '', board: F.board || '', day: F.day ?? '', trial: F.trial || '', q: F.q || '' });
+  const list = findClasses({ sys: kid.sys, level: F.all ? '' : lv, subject: F.subject || '', board: F.board || '', day: F.day ?? '', q: F.q || '' });
   const gPrice = levelPrice(lv, 'group'), oPrice = levelPrice(lv, 'one2one');
   return {
     title: 'Find a Course', shell: 'parent', ptitle: 'Find a Course', psub: `Classes for ${kid.first} (${kid.stage})`, body: h`
     <div class="toolbar">${kidPicker(u, false)}<div class="grow"></div>${btn('Add Child', '/my-mea/children/add', 'btn-outline', 'plus')}</div>
-    <div class="filters" style="margin-bottom:20px"><div class="fgrid" style="grid-template-columns:repeat(5,minmax(0,1fr))">
+    <div class="filters" style="margin-bottom:20px"><div class="fgrid" style="grid-template-columns:repeat(4,minmax(0,1fr))">
       <div class="field"><label for="fc_s">Subject</label><select class="sel" id="fc_s" data-on="fc" data-k="subject"><option value="">All subjects</option>${subs.map(s => h`<option value="${s.id}" ${F.subject === s.id ? raw('selected') : ''}>${s.name}</option>`)}</select></div>
       ${boards.length ? h`<div class="field"><label for="fc_b">Exam board</label><select class="sel" id="fc_b" data-on="fc" data-k="board"><option value="">Any board</option>${boards.map(b => h`<option ${F.board === b ? raw('selected') : ''}>${b}</option>`)}</select></div>` : ''}
       <div class="field"><label for="fc_d">Day</label><select class="sel" id="fc_d" data-on="fc" data-k="day"><option value="">Any day</option>${[1, 2, 3, 4, 5, 6, 0].map(d => h`<option value="${d}" ${String(F.day) === String(d) ? raw('selected') : ''}>${DAYS[d]}</option>`)}</select></div>
-      <div class="field"><label for="fc_t">Trial lessons</label><select class="sel" id="fc_t" data-on="fc" data-k="trial"><option value="">Any</option><option value="1" ${F.trial === '1' ? raw('selected') : ''}>Trial lessons available</option></select></div>
       <div class="field"><label for="fc_q">Search</label><input class="inp" id="fc_q" type="search" value="${F.q || ''}" data-on="fc" data-k="q" placeholder="Course or subject"></div></div>
       <label class="check" style="margin-top:12px"><input type="checkbox" data-on="fcAll" ${F.all ? raw('checked') : ''}><span>Also show other stages in ${SYS[kid.sys].short}</span></label></div>
     <section style="margin-bottom:20px"><h2 style="font-size:1.1rem;margin:0 0 4px">1. Choose a subject</h2><p class="muted" style="margin:0 0 10px">Then pick group sessions or one-to-one.</p>
@@ -388,11 +404,42 @@ R('/my-mea/courses/:id', (p, q, u) => {
   return {
     title: co.title, shell: 'parent', ptitle: co.title, psub: `${k.first} (${k.stage})`, body: h`<div class="cols-2b"><div class="panel"><h2><span class="l">${svcIcon(co.subject)}${sum ? 'Course summary' : 'Course details'}</span>${statusChip(e.status)}</h2>
       <dl class="kv"><dt>Subject / level</dt><dd>${subj(co.subject).name} · ${levelName(co.level)}</dd>${co.board ? h`<dt>Exam board</dt><dd>${co.board}${co.tier ? ' · ' + co.tier : ''}</dd>` : ''}<dt>Class</dt><dd>${sc.days}, ${sc.time}</dd><dt>Term</dt><dd>${cl.term}</dd>${nx ? h`<dt>Next class</dt><dd>${whenText(nx)}</dd>` : ''}${!t.missing ? h`<dt>Teacher</dt><dd>${t.name}</dd>` : ''}<dt>Fee</dt><dd>${money(classFee(cl))} per lesson</dd><dt>Billing</dt><dd>${e.billingPeriod === 'term' ? 'Termly' : e.billingPeriod === 'custom' ? `Custom — ${e.customLessons || customLessons(cl, e)} lessons${e.customUntil ? ' (through ' + fmtDate(e.customUntil, 'dmy') + ')' : ''}` : 'Monthly'}</dd>${e.bundleDiscountPct ? h`<dt>Multi-course discount</dt><dd>${e.bundleDiscountPct}%</dd>` : ''}${e.completedOn ? h`<dt>Completed</dt><dd>${fmtDate(e.completedOn, 'my')}</dd>` : ''}</dl>
+      ${e.status === 'Active' ? courseChangeNotes(e) : ''}
       ${e.status === 'Awaiting Payment' ? h`<div class="alert alert-info" style="margin-top:4px">${ic('credit-card')}<span>${k.first}'s place is reserved. Pay the first invoice to confirm it and unlock access.</span></div>` : ''}
       <div class="row" style="margin-top:18px">${e.status === 'Active' ? btn('Learning Hub', '/my-mea/learning/' + e.id, 'btn-primary', 'folder') : ''}${e.status === 'Active' && t.publish ? btn('Message Teacher', '/my-mea/messages/new' + qs({ enrolment: e.id }), 'btn-outline', 'mail') : ''}${e.status === 'Awaiting Payment' ? btn('Pay Now', payLink(e), 'btn-pink', 'credit-card') : ''}${['Pending Confirmation', 'Waitlisted', 'Awaiting Payment'].includes(e.status) ? h`<button class="btn btn-danger" data-act="cancelEnrol" data-id="${e.id}">Cancel this request</button>` : ''}</div></div>
-    <div class="panel"><h2><span class="l">${ic('book-open')}What ${k.first} will learn</span></h2><ul class="ticks">${co.topics.map(x => h`<li>${ic('check')}<span>${x}</span></li>`)}</ul><p style="margin-top:14px"><a href="#/courses/${co.slug}">View public course page</a></p></div></div>`
+    <div class="stack">${e.status === 'Active' && LIVE_BACKEND && e.live ? courseChangePanel(e, k, cl) : ''}<div class="panel"><h2><span class="l">${ic('book-open')}What ${k.first} will learn</span></h2><ul class="ticks">${co.topics.map(x => h`<li>${ic('check')}<span>${x}</span></li>`)}</ul><p style="margin-top:14px"><a href="#/courses/${co.slug}">View public course page</a></p></div></div></div>`
   };
 }, PR);
+/* Stopping, pausing or changing class (the Terms ask for 7 days' notice). */
+const NOTICE_DAYS = 7;
+function courseChangeNotes(e) {
+  const mv = e.moveRequest && classById(e.moveRequest.classId);
+  return h`${e.leaveOn ? h`<div class="alert alert-warn" style="margin-top:4px">${ic('log-out')}<span><strong>Leaving:</strong> the last lesson is on or before ${fmtDate(e.leaveOn, 'dmy')}. Lessons after that date aren't charged.</span></div>` : ''}${e.pause ? h`<div class="alert alert-info" style="margin-top:4px">${ic('pause')}<span><strong>Paused</strong> from ${fmtDate(e.pause.from, 'dmy')} to ${fmtDate(e.pause.until, 'dmy')}. No lessons or charges in that time; the place is kept.</span></div>` : ''}${mv ? h`<div class="alert alert-info" style="margin-top:4px">${ic('repeat')}<span><strong>Class change requested</strong> to ${schedText(mv).short}. MEA will confirm it with you.</span></div>` : ''}`;
+}
+function moveOptions(cl) {
+  const co = clsCourse(cl);
+  return S.classes.filter(c => c.id !== cl.id && c.status === 'Running' && c.enrolOpen !== false && !isO2OClass(c) && (c.courseId === cl.courseId || (clsCourse(c).subject === co.subject && clsCourse(c).level === co.level)) && avail(c).k !== 'full');
+}
+function courseChangePanel(e, k, cl) {
+  const opts = moveOptions(cl), notice = isoAdd(todayISO(), NOTICE_DAYS);
+  return h`<section class="panel"><h2><span class="l">${ic('settings')}Make a change</span></h2><p class="small muted">Changes need ${NOTICE_DAYS} days' notice, so they start from ${fmtDate(notice, 'dmy')}.</p><div class="row" style="flex-wrap:wrap;gap:8px">
+    ${e.leaveOn ? h`<button class="btn btn-outline" data-act="enrolAct" data-id="${e.id}" data-a="undoStop">${ic('rotate-ccw')}Keep ${k.first} on this course</button>` : h`<button class="btn btn-outline" data-act="stopCourse" data-id="${e.id}">${ic('log-out')}Stop this course</button>`}
+    ${e.pause ? h`<button class="btn btn-outline" data-act="enrolAct" data-id="${e.id}" data-a="unpause">${ic('play')}Cancel the pause</button>` : e.leaveOn ? '' : h`<button class="btn btn-outline" data-act="pauseCourse" data-id="${e.id}">${ic('pause')}Pause</button>`}
+    ${e.moveRequest ? h`<button class="btn btn-outline" data-act="enrolAct" data-id="${e.id}" data-a="cancelMove">${ic('x')}Cancel class change</button>` : opts.length && !e.leaveOn ? h`<button class="btn btn-outline" data-act="moveCourse" data-id="${e.id}">${ic('repeat')}Change class time</button>` : ''}</div></section>`;
+}
+async function enrolAction(id, body, msg) {
+  const r = await api('enrolments', { method: 'PATCH', body: { id, ...body } });
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not save that — please try again.'); return false; }
+  const e = S.enrolments.find(x => x.id === id), n = r.data.enrolment || {};
+  if (e) Object.assign(e, { leaveOn: n.leaveOn || '', pause: n.pause || null, moveRequest: n.moveRequest || null });
+  save(); closeModal(); toast(msg); render({ keepScroll: true }); return true;
+}
+Actions.enrolAct = t => enrolAction(t.dataset.id, { action: t.dataset.a }, { undoStop: 'Done — your child stays on the course.', unpause: 'Pause cancelled.', cancelMove: 'Class change request cancelled.' }[t.dataset.a] || 'Saved.');
+Actions.stopCourse = t => openModal({ title: 'Stop this course?', body: h`<p>With ${NOTICE_DAYS} days' notice, the last lesson will be on or before <strong>${fmtDate(isoAdd(todayISO(), NOTICE_DAYS), 'long')}</strong>. You won't be charged for lessons after that, and you can change your mind before then.</p>`, foot: h`<button class="btn btn-outline" data-act="closeModal">Keep the course</button><button class="btn btn-danger" data-act="enrolAct" data-id="${t.dataset.id}" data-a="stop">Stop the course</button>` });
+Actions.pauseCourse = t => openModal({ title: 'Pause this course', body: h`<form data-form="pauseGo" data-id="${t.dataset.id}" novalidate><p>The pause starts on <strong>${fmtDate(isoAdd(todayISO(), NOTICE_DAYS), 'long')}</strong> (${NOTICE_DAYS} days' notice). There are no lessons or charges while paused, and the place is kept.</p>${fld({ name: 'until', label: 'Pause until', type: 'date', req: 1, value: isoAdd(todayISO(), NOTICE_DAYS + 28), attrs: `min="${isoAdd(todayISO(), NOTICE_DAYS + 1)}" max="${isoAdd(todayISO(), NOTICE_DAYS + 120)}"` })}<div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">Pause the course</button></div></form>` });
+Forms.pauseGo = (f, v) => { if (!showErrors(f, v.until ? {} : { until: 'Choose the date lessons start again.' })) return; enrolAction(f.dataset.id, { action: 'pause', until: v.until }, `Paused until ${fmtDate(v.until, 'dmy')}.`); };
+Actions.moveCourse = t => { const e = S.enrolments.find(x => x.id === t.dataset.id), opts = moveOptions(classById(e.classId)); openModal({ title: 'Change class time', body: h`<form data-form="moveGo" data-id="${e.id}" novalidate><p class="muted">Choose another time for the same subject and level. MEA will check the place and confirm the change with you.</p>${fld({ name: 'classId', label: 'New class', type: 'select', req: 1, options: opts.map(c => [c.id, `${clsCourse(c).title} · ${schedText(c).short} · ${teacherName(c)}`]) })}<div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">Request the change</button></div></form>` }); };
+Forms.moveGo = (f, v) => enrolAction(f.dataset.id, { action: 'move', classId: v.classId }, 'Requested. MEA will confirm the new class with you.');
 Actions.cancelEnrol = t => openModal({ title: 'Cancel this request?', body: h`<p>This will remove the request from your account. You can request again later if places are available.</p>`, foot: h`<button class="btn btn-outline" data-act="closeModal">Keep request</button><button class="btn btn-danger" data-act="cancelEnrolYes" data-id="${t.dataset.id}">Cancel request</button>` });
 Actions.cancelEnrolYes = async t => {
   const e = S.enrolments.find(x => x.id === t.dataset.id); if (!e) return;
@@ -452,3 +499,11 @@ R('/my-mea/timetable/session/:id', (p, q, u) => {
     <div class="row" style="margin-top:18px">${btn('Back to Timetable', '/my-mea/timetable', 'btn-outline')}${btn('Learning Hub', '/my-mea/learning/' + e.id, 'btn-ghost', 'folder')}${btn('Contact Support', '/my-mea/support?topic=timetable', 'btn-ghost')}</div></div>`
   };
 }, PR);
+
+Actions.removeKid = t => { const k = childById(t.dataset.id); openModal({ title: `Remove ${k.first}?`, body: h`<p>This removes ${k.first}'s profile, class places and one-to-one requests from your account. Lessons stop straight away. Paid invoices are kept as records. This can't be undone.</p>`, foot: h`<button class="btn btn-outline" data-act="closeModal">Keep ${k.first}</button><button class="btn btn-danger" data-act="removeKidYes" data-id="${k.id}">Remove ${k.first}</button>` }); };
+Actions.removeKidYes = async t => {
+  const id = t.dataset.id; t.disabled = true;
+  const r = await api('account', { method: 'DELETE', body: { childId: id } }); t.disabled = false;
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not remove — please try again.'); return; }
+  S.children = S.children.filter(k => k.id !== id); S.enrolments = S.enrolments.filter(e => e.childId !== id); save(); closeModal(); toast('Removed.'); go('/my-mea/children');
+};

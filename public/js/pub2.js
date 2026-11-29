@@ -35,9 +35,9 @@ Actions.ttReset = () => setQuery({ level: '', subject: '', day: '' });
 /* ---------------- STUDENT SUCCESS ---------------- */
 R('/student-success', (p, q, u) => {
   const f = { sys: q.system || '', subject: q.subject || '' };
-  const stories = S.stories.filter(s => s.pub && (!f.sys || s.sys === f.sys) && (!f.subject || s.subject === f.subject));
+  const stories = shownStories().filter(s => (!f.sys || s.sys === f.sys) && (!f.subject || s.subject === f.subject));
   const boards = new Set(S.courses.map(c => c.board).filter(Boolean));
-  const subjIds = [...new Set(S.stories.filter(s => s.pub).map(s => s.subject))];
+  const subjIds = [...new Set(shownStories().map(s => s.subject))];
   return {
     title: 'Student Success', body: h`${banner({ title: 'Student Success', sub: 'Celebrating progress, achievement and confidence.', img: IMG.success, alt: 'A smiling student in headphones studying on a laptop', actions: h`${btn('Find a Course', '/courses' + qs({ at: 'course-finder' }), 'btn-primary', 'search')}${u ? '' : btn('Create Parent Account', '/account/create', 'btn-pink')}` })}
     <section class="sec" style="padding-bottom:20px"><div class="wrap"><div class="grid g4">${[['globe', Object.keys(SYS).length, 'Education systems'], ['book-open', activeSubjects().length, 'Subjects taught'], ['layers', Object.values(SYS).reduce((a, s) => a + activeLevels(s.id).length, 0), 'Levels and stages'], ['award', boards.size, 'Exam boards supported']].map(([i, n, l]) => h`<div class="card metric"><span class="ico c-blue">${ic(i)}</span><div><div class="num">${n}</div><div class="lab">${l}</div></div></div>`)}</div></div></section>
@@ -45,8 +45,8 @@ R('/student-success', (p, q, u) => {
       <div class="row"><div class="field"><label class="sr" for="ss_sys">Education system</label><select class="sel" id="ss_sys" data-on="ss" data-k="system"><option value="">All education systems</option>${Object.values(SYS).map(s => h`<option value="${s.id}" ${f.sys === s.id ? raw('selected') : ''}>${s.short}</option>`)}</select></div>
       <div class="field"><label class="sr" for="ss_sub">Subject</label><select class="sel" id="ss_sub" data-on="ss" data-k="subject"><option value="">All subjects</option>${subjIds.map(s => h`<option value="${s}" ${f.subject === s ? raw('selected') : ''}>${subj(s).name}</option>`)}</select></div></div></div>
       ${stories.length ? carousel('ss-stories-car', raw(stories.map(s => h`<article class="card story car-item-lg"><img src="${IMG[s.img]}" alt="Portrait of ${s.name}" width="120" height="110"><div><div class="chips" style="margin-bottom:6px">${chip(levelName(s.level), 'chip-blue')}${chip(subj(s.subject).name, 'chip-grey')}</div><h3>${s.title}</h3><p class="small muted">${s.summary}</p><a class="strong small" href="#/student-success/${s.slug}">Read ${s.name}’s story ${'→'}</a></div></article>`).join('')), 'Achievement stories') : emptyState({ icon: 'trophy', title: 'No stories match those filters', text: 'Try another subject or education system.', action: h`<button class="btn btn-outline" data-act="ssReset">Reset filters</button>` })}
-      <p class="small muted" style="margin-top:14px">Preview note: stories, names and quotes shown are sample content. Only verified results and permission-approved stories should be published.</p></div></section>
-    <section class="sec soft"><div class="wrap"><div class="sec-head"><h2>What students and parents say</h2></div>${carousel('ss-testi-car', raw(S.testimonials.filter(t => t.pub).map(t => h`<figure class="card quote car-item-lg" style="margin:0"><div class="stars" aria-label="5 out of 5 stars">${[1, 2, 3, 4, 5].map(() => ic('star'))}</div><blockquote style="margin:8px 0 0"><p class="q">“${t.q}”</p></blockquote><figcaption class="by">${t.by}, ${t.role}<small>${t.place}</small></figcaption></figure>`).join('')), 'Testimonials')}</div></section>
+</div></section>
+    ${shownTestimonials().length ? h`<section class="sec soft"><div class="wrap"><div class="sec-head"><h2>What students and parents say</h2></div>${carousel('ss-testi-car', raw(shownTestimonials().map(t => h`<figure class="card quote car-item-lg" style="margin:0"><div class="stars" aria-label="5 out of 5 stars">${[1, 2, 3, 4, 5].map(() => ic('star'))}</div><blockquote style="margin:8px 0 0"><p class="q">“${t.q}”</p></blockquote><figcaption class="by">${t.by}, ${t.role}<small>${t.place}</small></figcaption></figure>`).join('')), 'Testimonials')}</div></section>` : ''}
     <section class="sec"><div class="wrap"><div class="sec-head"><h2>Why families stay with MEA</h2></div><div class="grid g5">${[['users', 'Expert teachers', 'Qualified, experienced and passionate.'], ['user', 'Personalised learning', 'Lessons tailored to each child.'], ['trending-up', 'Clear progress', 'Regular feedback and updates.'], ['headset', 'Dedicated support', 'We are here every step of the way.'], ['shield-check', 'Safe and trusted', 'A secure, supportive learning space.']].map(([i, t, d], n) => h`<div class="card center pad-s"><span class="ico c-${['blue', 'yellow', 'pink', 'blue', 'yellow'][n]}" style="margin:0 auto 10px">${ic(i)}</span><h3 style="font-size:1rem">${t}</h3><p class="small muted mb0">${d}</p></div>`)}</div></div></section>
     ${ctaBand('Ready to see your child succeed?', 'Find a class that fits their level, subject and schedule.', h`${btn('Find a Course', '/courses' + qs({ at: 'course-finder' }), 'btn-yellow')}${btn(u ? 'Go to My MEA' : 'Create Parent Account', u ? homeFor(u) : '/account/create', 'btn-white')}`)}`
   };
@@ -54,7 +54,7 @@ R('/student-success', (p, q, u) => {
 Changes.ss = el => setQuery({ [el.dataset.k]: el.value });
 Actions.ssReset = () => setQuery({ system: '', subject: '' });
 R('/student-success/:slug', (p, q, u) => {
-  const s = S.stories.find(x => x.slug === p.slug && x.pub); if (!s) return notFoundView();
+  const s = shownStories().find(x => x.slug === p.slug); if (!s) return notFoundView();
   const co = courseBySlug(s.courseKey);
   return {
     title: s.title, body: h`<section class="banner"><div class="wrap"><div><div class="crumbs"><a href="#/student-success">Student Success</a> / ${s.name}</div><div class="chips" style="margin-bottom:10px">${chip(SYS[s.sys].short, 'chip-grey', 'globe')}${chip(levelName(s.level), 'chip-blue')}${chip(subj(s.subject).name, 'chip-grey')}${s.board ? chip(s.board, 'chip-grey') : ''}</div><h1>${s.title}</h1><p class="sub">${s.summary}</p></div><div class="photo"><img src="${IMG[s.img]}" alt="Portrait of ${s.name}" style="aspect-ratio:1.2;object-position:center top;max-height:320px;margin-left:auto;width:auto;border-radius:24px"></div></div></section>
@@ -187,9 +187,12 @@ const LEGAL = {
   cookies: ['Cookies Policy', ['This website uses only the storage needed to remember your sign-in and Course Finder choices.', 'Optional analytics or marketing cookies, if introduced later, will only be used with your consent.', 'You can clear stored data from your browser settings at any time.']],
   safeguarding: ['Safeguarding', ['MEA is committed to keeping children safe. Teacher communication with families takes place through approved MEA channels.', 'Teacher phone numbers and personal email addresses are never published.', 'In the first release, direct messaging is between parents and MEA staff or assigned teachers only. There is no private teacher-to-student messaging.', 'If you have a concern about a child’s wellbeing, contact MEA straight away using the Contact page.']]
 };
-Object.keys(LEGAL).forEach(k => R('/' + k, (p, q, u) => ({
-  title: LEGAL[k][0], body: h`${banner({ title: LEGAL[k][0], sub: '' })}<section class="sec" style="padding-top:0"><div class="wrap prose"><div class="alert alert-warn">${ic('alert-triangle')}<span>Draft summary for design preview. Final policy wording must be reviewed by MEA’s legal and data protection adviser before launch.</span></div><ul style="margin-top:20px">${LEGAL[k][1].map(x => h`<li>${x}</li>`)}</ul></div></section>`
-})));
+/* Policy wording is edited in Admin → Content. Until admin marks a page as final, it
+   shows a draft warning. */
+Object.keys(LEGAL).forEach(k => R('/' + k, (p, q, u) => {
+  const saved = (S.legal || {})[k], paras = saved && saved.paras && saved.paras.length ? saved.paras : LEGAL[k][1], final = !!(saved && saved.final);
+  return { title: LEGAL[k][0], body: h`${banner({ title: LEGAL[k][0], sub: '' })}<section class="sec" style="padding-top:0"><div class="wrap prose">${final ? '' : h`<div class="alert alert-warn">${ic('alert-triangle')}<span>Draft wording. This policy is being finalised and may change.</span></div>`}${paras.map(x => h`<p>${x}</p>`)}${saved && saved.updated ? h`<p class="small muted">Last updated ${fmtDate(new Date(saved.updated).toISOString().slice(0, 10), 'dmy')}.</p>` : ''}</div></section>` };
+}));
 
 /* ---------------- ACCOUNT / AUTH ---------------- */
 function safeReturn(r) { return r && r.startsWith('/') && !r.startsWith('//') ? r : ''; }

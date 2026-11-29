@@ -148,3 +148,27 @@ export async function deleteParentAccount(id) {
   await store().delete(`e:${hex(normEmail(a.email))}`);
   return { ok: true, account: a };
 }
+
+/** Checks a parent's current password (for self-service changes like email or deleting the account). */
+export async function checkParentPassword(id, password) {
+  const a = await getAccount(id);
+  if (!a || !a.hash) return false;
+  const given = await scrypt(String(password ?? ""), Buffer.from(a.salt, "hex"), 64);
+  return crypto.timingSafeEqual(given, Buffer.from(a.hash, "hex"));
+}
+/** Moves a parent's sign-in to a new email address. If email sending is on, the account
+    needs re-confirming from the new address (returns a token to email). Signs out other devices. */
+export async function changeParentEmail(id, newEmail) {
+  const a = await getAccount(id);
+  if (!a) return { error: "Sign in again first." };
+  const e = normEmail(newEmail);
+  if (!EMAIL.test(e)) return { error: "Enter a valid email address." };
+  if (e === a.email) return { error: "That's already your email address." };
+  if (await store().get(`e:${hex(e)}`, { type: "json" }).catch(() => null)) return { error: "Another account already uses that email address." };
+  const willVerify = emailConfigured();
+  const updated = { ...a, email: e, verified: !willVerify, epoch: a.epoch + 1 };
+  await putAccount(updated);
+  await store().setJSON(`e:${hex(e)}`, id);
+  await store().delete(`e:${hex(normEmail(a.email))}`);
+  return { account: updated, token: willVerify ? await createVerificationToken(id) : null };
+}

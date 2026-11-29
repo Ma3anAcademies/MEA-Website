@@ -3,16 +3,15 @@
 // - Includes the message itself, and the button opens that conversation directly
 //   (via sign-in first, if needed).
 // - Respects the "Messages" switch in Settings > Notifications.
-import { getNamedStore } from "./store.mjs";
 import { getParent } from "./parents.mjs";
 import { getTeacher } from "./teachers.mjs";
 import { emailConfigured, sendNewMessageEmail } from "./email.mjs";
 import { listModerators } from "./moderators.mjs";
 
-const prefs = () => getNamedStore("prefs");
+import { setPrefs, wants } from "./prefs.mjs";
 
-export async function setMessagePref(userId, on) { await prefs().setJSON(`m:${userId}`, { on: !!on }); }
-async function wantsMessages(userId) { const v = await prefs().get(`m:${userId}`, { type: "json" }).catch(() => null); return !v || v.on !== false; }
+export async function setMessagePref(userId, on) { await setPrefs(userId, { messages: !!on }); }
+const wantsMessages = (userId) => wants(userId, "messages");
 
 async function nameOf(role, id) {
   if (role === "parent") { const p = await getParent(id); return p ? p.name : "A parent"; }
@@ -26,12 +25,16 @@ export async function notifyNewMessage(thread, sender, origin, text) {
   try {
     if (!emailConfigured()) return;
     const site = (process.env.SITE_URL || origin || "").replace(/\/+$/, "");
-    const toParent = sender.role !== "parent";
+    // The recipient is whoever is on the other side of the conversation from the sender.
+    const toParent = sender.side ? sender.side === "staff" : sender.role !== "parent";
     const recipients = []; // { to, name, userId }
     let link = "";
     if (toParent) {
-      const p = await getParent(thread.parentId); if (!p) return;
-      recipients.push({ to: p.email, name: p.name, userId: p.id }); link = `${site}/#/my-mea/messages/${thread.id}`;
+      // The "parent" side is usually a parent, but a teacher when a teacher wrote to the MEA team.
+      const p = await getParent(thread.parentId), t = p ? null : await getTeacher(thread.parentId);
+      if (p) { recipients.push({ to: p.email, name: p.name, userId: p.id }); link = `${site}/#/my-mea/messages/${thread.id}`; }
+      else if (t) { recipients.push({ to: t.email, name: t.name, userId: t.id }); link = `${site}/#/teacher/messages/${thread.id}`; }
+      else return;
     } else if (thread.staffId === "admin") {
       // The MEA support inbox: the admin notification address, plus every moderator
       // who has the "support" permission.
@@ -42,7 +45,7 @@ export async function notifyNewMessage(thread, sender, origin, text) {
       const t = await getTeacher(thread.staffId); if (!t) return;
       recipients.push({ to: t.email, name: t.name, userId: t.id }); link = `${site}/#/teacher/messages/${thread.id}`;
     }
-    const from = toParent ? await nameOf(sender.role, sender.id) : await nameOf("parent", thread.parentId);
+    const from = sender.role === "admin" ? "MEA Support Team" : await nameOf(sender.role, sender.id);
     const seen = new Set();
     for (const r of recipients) {
       if (!r.to || seen.has(r.to.toLowerCase())) continue; seen.add(r.to.toLowerCase());

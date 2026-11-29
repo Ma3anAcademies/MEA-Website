@@ -8,14 +8,34 @@ function adminPage(title, icon, sub, body) { return { title, shell: 'admin', pti
 const searchBox = (id, val, on, ph) => h`<div class="field" style="min-width:260px"><label class="sr" for="${id}">${ph}</label><input class="inp" id="${id}" type="search" placeholder="${ph}" value="${val || ''}" data-on="${on}"></div>`;
 
 /* ---- dashboard ---- */
+/* Keeps the admin dashboard current: it fetches the latest requests, invoices and
+   enquiries when opened, and again every 90 seconds while it's open. */
+async function refreshAdminData(u) { await Promise.all([mirrorEnrolments(u), mirrorEnquiries(u), canAdmin('invoices') ? mirrorAllInvoices(u) : null, mirrorDirectory(u)]); }
+let adminPoll = 0;
 R('/admin', (p, q, u) => {
   const active = new Set(S.enrolments.filter(e => e.status === 'Active').map(e => e.childId)), pend = S.enrolments.filter(e => e.status === 'Pending Confirmation'), wl = S.enrolments.filter(e => e.status === 'Waitlisted');
-  const full = S.classes.filter(c => avail(c).k === 'full'), newQ = S.enquiries.filter(e => e.status === 'New'), recent = [...S.resources].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4);
+  const o2o = (S.o2o || []).filter(r => r.status === 'Requested'), moves = S.enrolments.filter(e => e.moveRequest && e.status === 'Active'), over = canAdmin('invoices') ? S.invoices.filter(isOverdue) : [];
+  const full = S.classes.filter(c => c.status === 'Running' && avail(c).k === 'full'), newQ = S.enquiries.filter(e => e.status === 'New'), unread = unreadThreads(u);
   const tile = (i, c, n, l, href) => h`<a class="sum" href="#${href}" style="text-decoration:none;color:inherit"><span class="ico c-${c}">${ic(i)}</span><div><div class="val">${n}</div><div class="lab">${l}</div></div></a>`;
-  const bySys = Object.values(SYS).map(s => ({ s, n: S.enrolments.filter(e => e.status === 'Active' && clsCourse(classById(e.classId)).sys === s.id).length }));
-  return adminPage('Admin dashboard', 'home', 'Operations overview', h`<div class="sumcards">${tile('users', 'blue', active.size, 'Active students', '/admin/families')}${tile('check-square', 'yellow', pend.length, 'Pending enrolments', '/admin/enrolments?status=Pending Confirmation')}${tile('calendar', 'green', S.classes.length, 'Classes', '/admin/classes')}${tile('clock', 'purple', wl.length, 'Waitlisted', '/admin/enrolments?status=Waitlisted')}</div>
-  <div class="cols-2b"><section class="panel"><h2><span class="l">${ic('alert-triangle')}Alerts</span></h2>${[...(pend.length ? [`${plural(pend.length, 'enrolment request')} need confirming`] : []), ...(newQ.length ? [`${plural(newQ.length, 'new support enquiry', 'new support enquiries')}`] : []), ...full.map(c => `${clsCourse(c).title} is full${S.enrolments.some(e => e.classId === c.id && e.status === 'Waitlisted') ? ' with a waitlist' : ''}`)].map(a => h`<div class="alert alert-warn" style="margin-bottom:8px">${ic('alert-triangle')}<span>${a}</span></div>`)}${!pend.length && !newQ.length && !full.length ? raw('<p class="muted">No alerts.</p>') : ''}</section>
-  <div class="stack"><section class="panel"><h2><span class="l">${ic('globe')}Active enrolments by system</span></h2>${bySys.map(b => h`<div class="li"><div class="grow">${b.s.short}</div><strong>${b.n}</strong></div>`)}</section><section class="panel"><h2><span class="l">${ic('folder')}Recent resources</span></h2><div class="list">${recent.map(r => h`<div class="li"><div class="grow"><div class="t">${r.title}</div><div class="s">${clsCourse(classById(r.classId)).title}</div></div><div class="w small">${ago(r.date)}</div></div>`)}</div></section></div></div>`);
+  const alerts = [
+    ...(pend.length ? [[`${plural(pend.length, 'enrolment request')} to approve`, '/admin/enrolments?status=Pending Confirmation']] : []),
+    ...(o2o.length ? [[`${plural(o2o.length, 'one-to-one request')} to arrange`, '/admin/enrolments']] : []),
+    ...(moves.length ? [[`${plural(moves.length, 'class change request')}`, '/admin/enrolments']] : []),
+    ...(over.length ? [[`${plural(over.length, 'overdue invoice')} (${money(over.reduce((a, i) => a + invoiceTotals(i).total, 0))})`, '/admin/invoices?f=overdue']] : []),
+    ...(newQ.length ? [[plural(newQ.length, 'new support enquiry', 'new support enquiries'), '/admin/support']] : []),
+    ...(unread ? [[plural(unread, 'unread message'), '/admin/support?tab=messages']] : []),
+    ...full.map(c => [`${clsCourse(c).title} (${schedText(c).short}) is full${S.enrolments.some(e => e.classId === c.id && e.status === 'Waitlisted') ? ' with a waitlist' : ''}`, '/admin/classes'])];
+  const bySys = Object.values(SYS).map(s => ({ s, n: S.enrolments.filter(e => e.status === 'Active' && classById(e.classId) && clsCourse(classById(e.classId)).sys === s.id).length }));
+  const page = adminPage('Admin dashboard', 'home', 'Operations overview — updates automatically', h`<div class="sumcards">${tile('users', 'blue', active.size, 'Active students', '/admin/families')}${tile('check-square', 'yellow', pend.length + o2o.length, 'Requests to handle', '/admin/enrolments')}${over.length || canAdmin('invoices') ? tile('alert-triangle', 'pink', over.length, 'Overdue invoices', '/admin/invoices?f=overdue') : ''}${tile('clock', 'purple', wl.length, 'Waitlisted', '/admin/enrolments?status=Waitlisted')}</div>
+  <div class="cols-2b"><section class="panel"><h2><span class="l">${ic('alert-triangle')}Needs attention</span></h2>${alerts.length ? alerts.map(([a, href]) => h`<a class="alert alert-warn" href="#${href}" style="margin-bottom:8px;display:flex;text-decoration:none;color:inherit">${ic('alert-triangle')}<span>${a}</span></a>`) : raw('<p class="muted">Nothing needs attention right now.</p>')}</section>
+  <div class="stack"><section class="panel"><h2><span class="l">${ic('globe')}Active enrolments by system</span></h2>${bySys.map(b => h`<div class="li"><div class="grow">${b.s.short}</div><strong>${b.n}</strong></div>`)}</section><section class="panel"><h2><span class="l">${ic('calendar')}Running classes</span></h2><p class="muted mb0">${plural(S.classes.filter(c => c.status === 'Running').length, 'class', 'classes')} running · ${plural(S.classes.filter(c => c.status === 'Running' && teacherOf(c).missing).length, 'without a teacher', 'without a teacher')}</p></section></div></div>`);
+  page.after = () => {
+    if (!LIVE_BACKEND) return;
+    liveRefresh(refreshAdminData(u));
+    clearInterval(adminPoll);
+    adminPoll = setInterval(() => { if (!/^#\/admin\/?$/.test(location.hash) || !me() || document.hidden) { if (!/^#\/admin\/?$/.test(location.hash)) clearInterval(adminPoll); return; } refreshAdminData(me()).then(() => { const a = document.activeElement; if (/^#\/admin\/?$/.test(location.hash) && (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) render({ keepScroll: true }); }); }, 90000);
+  };
+  return page;
 }, AR);
 
 /* ---- enrolments ---- */
@@ -24,9 +44,28 @@ R('/admin/enrolments', (p, q, u) => {
   const list = S.enrolments.filter(e => (!st || e.status === st) && childById(e.childId)).map(e => ({ e, k: childById(e.childId), cl: classById(e.classId) })).filter(x => !term || (x.k.first + ' ' + x.k.last + ' ' + clsCourse(x.cl).title + ' ' + pname(x.k.parentId)).toLowerCase().includes(term)).sort((a, b) => b.e.created.localeCompare(a.e.created)).slice(0, 60);
   return adminPage('Enrolments', 'check-square', 'Approve, decline, withdraw, move class and manage the waitlist', h`
   <div class="toolbar"><div class="pills" role="group" aria-label="Filter by status">${['', 'Pending Confirmation', 'Waitlisted', 'Awaiting Payment', 'Active', 'Completed', 'Withdrawn', 'Declined'].map(s => h`<button class="pill" data-act="aeStatus" data-s="${s}" aria-pressed="${st === s}">${s || 'All'}</button>`)}</div><div class="grow"></div>${LIVE_BACKEND ? h`<button class="btn btn-outline btn-sm" data-act="aeRefresh">${ic('refresh')}Refresh</button>` : ''}${searchBox('aeq', UI.aeq, 'aeSearch', 'Search child, parent or course')}</div>
-  ${o2oAdminPanel()}
-  ${tableHTML(['Child', 'Parent', 'Course', 'Class time', 'Requested', 'Status', ''], list.map(({ e, k, cl }) => h`<tr>${td('Child', h`<strong>${k.first} ${k.last}</strong><br><span class="small muted">${k.stage}</span>`)}${td('Parent', pname(k.parentId))}${td('Course', clsCourse(cl).title)}${td('Class time', schedText(cl).short)}${td('Requested', fmtDate(e.created, 'dm'))}${td('Status', statusChip(e.status))}${td('', h`<div class="row" style="gap:6px;justify-content:flex-end">${e.status === 'Pending Confirmation' ? h`<button class="btn btn-primary btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Active">Approve</button><button class="btn btn-danger btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Declined">Decline</button>` : ''}${e.status === 'Waitlisted' ? h`<button class="btn btn-primary btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Active">Offer place</button>` : ''}${['Active', 'Pending Confirmation', 'Awaiting Payment', 'Waitlisted'].includes(e.status) ? h`<button class="btn btn-outline btn-sm" data-act="aeMove" data-id="${e.id}">Move</button>` : ''}${['Active', 'Awaiting Payment'].includes(e.status) ? h`<button class="btn btn-outline btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Withdrawn">Withdraw</button>` : ''}</div>`, 'act')}</tr>`), { empty: 'No enrolments match.' })}<p class="form-note">Showing the latest ${list.length}. Filter or search to narrow down.${LIVE_BACKEND ? ' New requests from families elsewhere won\u2019t appear automatically \u2014 use Refresh to check for them.' : ''}</p>`);
+  ${moveRequestsPanel()}${o2oAdminPanel()}
+  ${tableHTML(['Child', 'Parent', 'Course', 'Class time', 'Requested', 'Status', ''], list.map(({ e, k, cl }) => h`<tr>${td('Child', h`<strong>${k.first} ${k.last}</strong><br><span class="small muted">${k.stage}</span>`)}${td('Parent', pname(k.parentId))}${td('Course', clsCourse(cl).title)}${td('Class time', schedText(cl).short)}${td('Requested', fmtDate(e.created, 'dm'))}${td('Status', h`${statusChip(e.status)}${enrolNote(e)}`)}${td('', h`<div class="row" style="gap:6px;justify-content:flex-end">${e.status === 'Pending Confirmation' ? h`<button class="btn btn-primary btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Active">Approve</button><button class="btn btn-danger btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Declined">Decline</button>` : ''}${e.status === 'Waitlisted' ? h`<button class="btn btn-primary btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Active">Offer place</button>` : ''}${['Active', 'Pending Confirmation', 'Awaiting Payment', 'Waitlisted'].includes(e.status) ? h`<button class="btn btn-outline btn-sm" data-act="aeMove" data-id="${e.id}">Move</button>` : ''}${['Active', 'Awaiting Payment'].includes(e.status) ? h`<button class="btn btn-outline btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Withdrawn">Withdraw</button>` : ''}</div>`, 'act')}</tr>`), { empty: 'No enrolments match.' })}<p class="form-note">Showing the latest ${list.length}. Filter or search to narrow down.${LIVE_BACKEND ? ' New requests from families elsewhere won\u2019t appear automatically \u2014 use Refresh to check for them.' : ''}</p>`);
 }, AR);
+/* Leaving date / pause / class-change request a family has set, shown under the status. */
+function enrolNote(e) {
+  const bits = [];
+  if (e.leaveOn) bits.push(`Leaving after ${fmtDate(e.leaveOn, 'dm')}`);
+  if (e.pause) bits.push(`Paused ${fmtDate(e.pause.from, 'dm')} – ${fmtDate(e.pause.until, 'dm')}`);
+  if (e.moveRequest) bits.push('Asked to change class');
+  return bits.length ? h`<div class="small muted" style="margin-top:4px">${bits.join(' · ')}</div>` : '';
+}
+function moveRequestsPanel() {
+  const rs = S.enrolments.filter(e => e.moveRequest && e.status === 'Active' && childById(e.childId) && classById(e.classId));
+  if (!rs.length) return '';
+  return h`<section class="panel" style="margin-bottom:18px"><h2><span class="l">${ic('refresh')}Class change requests</span></h2><div class="list">${rs.map(e => { const k = childById(e.childId), from = classById(e.classId), to = classById(e.moveRequest.classId); return h`<div class="li"><div class="grow"><div class="t">${k.first} ${k.last} · ${clsCourse(from).title}</div><div class="s">From ${schedText(from).short} → ${to ? `${clsCourse(to).title}, ${schedText(to).short} (${filledCount(to)}/${to.capacity} seats)` : 'a class that no longer exists'}</div><div class="s">${pname(k.parentId)}</div></div><button class="btn btn-primary btn-sm" data-act="moveReq" data-id="${e.id}" data-a="approveMove" ${to ? '' : raw('disabled')}>Move them</button><button class="btn btn-outline btn-sm" data-act="moveReq" data-id="${e.id}" data-a="dismissMove">Decline</button></div>`; })}</div></section>`;
+}
+Actions.moveReq = async t => {
+  const e = S.enrolments.find(x => x.id === t.dataset.id), a = t.dataset.a;
+  if (LIVE_BACKEND && e.live) { const r = await api('enrolments', { method: 'PATCH', body: { id: e.id, action: a } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not update — please try again.'); return; } Object.assign(e, { classId: r.data.enrolment.classId, moveRequest: null }); }
+  else { if (a === 'approveMove') e.classId = e.moveRequest.classId; e.moveRequest = null; }
+  save(); toast(a === 'approveMove' ? 'Moved. The family has been emailed.' : 'Request declined.'); render({ keepScroll: true });
+};
 function o2oAdminPanel() {
   const rs = (S.o2o || []).filter(x => childById(x.childId)).sort((a, b) => (a.status === 'Requested' ? 0 : 1) - (b.status === 'Requested' ? 0 : 1) || (b.created || '').localeCompare(a.created || '')).slice(0, 30);
   if (!rs.length) return '';
@@ -42,10 +81,11 @@ Actions.o2oArrange = t => {
   const x = (S.o2o || []).find(r => r.id === t.dataset.id), k = x && childById(x.childId); if (!x || !k) return;
   const teachers = realTeachers(), mine = tt => (String(tt.subjects || '').toLowerCase().includes(subj(x.subject).name.toLowerCase().slice(0, 5)) ? 0 : 1);
   if (!teachers.length) { toast('Add a teacher in Admin → Teachers first.'); return; }
-  teachers.sort((a, b) => mine(a) - mine(b) || a.name.localeCompare(b.name));
+  const freeN = tt => x.slots.filter(s => (tt.availability || []).includes(s)).length;
+  teachers.sort((a, b) => mine(a) - mine(b) || freeN(b) - freeN(a) || a.name.localeCompare(b.name));
   openModal({ title: `Arrange ${subj(x.subject).name} for ${k.first}`, body: h`<p class="small muted">${pname(k.parentId)} is free: ${o2oSummary(x.slots)}. Pick a teacher and one of these times; it becomes a normal lesson and a first-payment invoice is sent.</p>
   <form data-form="o2oArrangeGo" data-id="${x.id}" novalidate><div class="form-grid">
-    ${fld({ name: 'teacher', label: 'Teacher', type: 'select', req: 1, options: teachers.map(tt => [tt.id, tt.name + (mine(tt) === 0 ? ' (teaches this subject)' : '')]), full: 1 })}
+    ${fld({ name: 'teacher', label: 'Teacher', type: 'select', req: 1, options: teachers.map(tt => { const free = x.slots.filter(s => (tt.availability || []).includes(s)); return [tt.id, tt.name + (mine(tt) === 0 ? ' · teaches this subject' : '') + (free.length ? ` · free at ${plural(free.length, 'of these times', 'of these times')}` : (tt.availability || []).length ? ' · not free at these times' : '')]; }), full: 1, hint: 'Teachers set when they\u2019re free in their Profile & Settings → Availability.' })}
     ${fld({ name: 'slot', label: `Lesson time (weekly, ${o2oLen()} minutes)`, type: 'select', req: 1, options: x.slots.map(s => { const [d, hr] = s.split('-').map(Number); return [s, `${DAYS[d]} ${o2oHourLabel(hr)}`]; }), full: 1 })}
     ${fld({ name: 'from', label: 'First lesson on or after', type: 'date', req: 1, value: isoAdd(todayISO(), 1) })}${fld({ name: 'until', label: 'Last lesson on or before', type: 'date', req: 1, value: S.term.end > todayISO() ? S.term.end : isoAdd(todayISO(), 84) })}
     ${fld({ name: 'fee', label: 'Fee (£/lesson)', type: 'number', req: 1, value: x.pricePerLesson != null ? x.pricePerLesson : levelPrice(x.level, 'one2one'), attrs: 'min="0" step="0.5"' })}${fld({ name: 'meeting', label: 'Meeting link (optional)', type: 'url', ph: 'https://…' })}
@@ -166,17 +206,42 @@ function classForm(cl, preset = {}) {
     ${fld({ name: 'teacher', label: 'Teacher', type: 'select', value: c.teacherId || '', options: teacherOptions() })}${fld({ name: 'capacity', label: 'Capacity', type: 'number', req: 1, value: c.capacity, attrs: 'min="1" max="30"' })}</div>
     <fieldset class="fs"><legend>Weekly lessons</legend>${rows.map((x, i) => h`<div class="form-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:6px">${fld({ name: 'd_' + i, label: 'Day', type: 'select', value: x.d, options: [1, 2, 3, 4, 5, 6, 0].map(d => [d, DAYS[d]]) })}${fld({ name: 's_' + i, label: 'Start time', type: 'time', value: x.start })}${fld({ name: 'len_' + i, label: 'Length (minutes)', type: 'number', value: lenOf(x), attrs: 'min="15" max="240" step="5"' })}</div>`)}
     <input type="hidden" name="rows" value="${rows.length}"></fieldset>
-    <div class="form-grid">${fld({ name: 'fee', label: 'Fee override (£/lesson)', type: 'number', value: c.feeOverride ?? '', hint: 'Leave blank to use the level price.', attrs: 'min="0" step="0.5"' })}${fld({ name: 'meeting', label: 'Class meeting link', type: 'url', value: c.meetingUrl, ph: 'https://…', hint: 'Zoom or Google Meet. Shown to enrolled families only.' })}
+    <div class="form-grid">${fld({ name: 'startDate', label: 'First lesson on or after', type: 'date', req: 1, value: c.startDate || S.term.start })}${fld({ name: 'endDate', label: 'Last lesson on or before', type: 'date', req: 1, value: c.endDate || S.term.end })}
+    ${fld({ name: 'fee', label: 'Fee override (£/lesson)', type: 'number', value: c.feeOverride ?? '', hint: 'Leave blank to use the level price.', attrs: 'min="0" step="0.5"' })}${fld({ name: 'meeting', label: 'Class meeting link', type: 'url', value: c.meetingUrl, ph: 'https://…', hint: 'Zoom or Google Meet. Shown to enrolled families only.' })}
     ${fld({ name: 'status', label: 'Status', type: 'select', value: c.status, options: ['Running', 'Paused', 'Ended'] })}${fld({ name: 'open', label: 'Enrolment', type: 'select', value: c.enrolOpen ? 'open' : 'closed', options: [['open', 'Open'], ['closed', 'Closed']] })}</div>
-    <div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">${cl ? 'Save class' : 'Create class'}</button></div></form>`;
+    <div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">${cl ? 'Save class' : 'Create class'}</button></div></form>
+    ${cl ? upcomingLessonsPanel(cl) : ''}`;
 }
+/* Cancel a single lesson (holiday, teacher ill…): it disappears from timetables, invoices
+   and pay, and the families and teacher are told. Cancelled lessons can be restored. */
+function upcomingLessonsPanel(cl) {
+  const list = classSessions(cl, isoAdd(todayISO(), -7), isoAdd(todayISO(), 70), { withCancelled: true }).slice(0, 12);
+  if (!list.length) return '';
+  return h`<fieldset class="fs"><legend>Cancel a single lesson</legend><div class="list">${list.map(s => { const c = (cl.cancelled || []).find(x => x.date === s.date), hol = isHoliday(s.date); return h`<div class="li"><div class="grow"><div class="t">${fmtDate(s.date, 'long')}</div><div class="s">${fmtRange(s.start, s.end)}${c ? ` · Cancelled${c.reason ? ': ' + c.reason : ''}` : hol ? ' · Holiday' : ''}</div></div>${hol ? chip('Holiday', 'chip-grey') : c ? h`<button type="button" class="btn btn-outline btn-sm" data-act="lessonRestore" data-id="${cl.id}" data-d="${s.date}">Restore</button>` : h`<button type="button" class="btn btn-danger btn-sm" data-act="lessonCancel" data-id="${cl.id}" data-d="${s.date}">Cancel lesson</button>`}</div>`; })}</div></fieldset>`;
+}
+Actions.lessonCancel = t => {
+  const cl = classById(t.dataset.id), d = t.dataset.d;
+  openModal({ title: 'Cancel this lesson', body: h`<p><strong>${clsCourse(cl).title}</strong> on <strong>${fmtDate(d, 'long')}</strong>. Families in the class and the teacher will be emailed, and it won't be charged for or counted in pay.</p><form data-form="lessonCancelGo" data-id="${cl.id}" data-d="${d}" novalidate>${fld({ name: 'reason', label: 'Reason (shown to families, optional)', ph: 'e.g. Teacher unwell' })}<div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="acEdit" data-id="${cl.id}">Back</button><button class="btn btn-danger" type="submit">Cancel lesson</button></div></form>` });
+};
+Forms.lessonCancelGo = async (f, v) => {
+  const cl = classById(f.dataset.id), d = f.dataset.d;
+  if (LIVE_BACKEND && cl.live) { const r = await api('classes', { method: 'PATCH', body: { id: cl.id, cancelLesson: { date: d, reason: v.reason } } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not cancel — please try again.'); return; } Object.assign(cl, r.data.class); toast(`Lesson cancelled. ${plural(r.data.families || 0, 'family', 'families')} told.`); }
+  else { cl.cancelled = [...(cl.cancelled || []), { date: d, reason: v.reason }]; toast('Lesson cancelled.'); }
+  save(); openModal({ title: 'Edit class', body: classForm(cl) }); render({ keepScroll: true });
+};
+Actions.lessonRestore = async t => {
+  const cl = classById(t.dataset.id), d = t.dataset.d;
+  if (LIVE_BACKEND && cl.live) { const r = await api('classes', { method: 'PATCH', body: { id: cl.id, restoreLesson: d } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not restore — please try again.'); return; } Object.assign(cl, r.data.class); }
+  else cl.cancelled = (cl.cancelled || []).filter(x => x.date !== d);
+  save(); toast('Lesson restored.'); openModal({ title: 'Edit class', body: classForm(cl) }); render({ keepScroll: true });
+};
 const unknownTeacherClasses = () => S.classes.filter(c => c.teacherId && !userById(c.teacherId));
 function classesListTab() {
   const term = (UI.acq || '').toLowerCase(), list = S.classes.filter(c => !term || (clsCourse(c).title + ' ' + teacherName(c)).toLowerCase().includes(term));
   const noT = S.classes.filter(c => teacherOf(c).missing && c.status === 'Running').length, unknown = unknownTeacherClasses().length, min = +SITE.minStudents || 1;
   return h`${unknown && LIVE_BACKEND ? h`<div class="alert alert-warn" style="margin-bottom:14px">${ic('alert-triangle')}<span><strong>${plural(unknown, 'class is', 'classes are')} still assigned to sample teachers</strong> that don't exist. Clear them so you can assign real teachers. <button class="btn btn-outline btn-sm" data-act="acClearSample">Clear sample teachers</button></span></div>` : ''}
   ${noT ? h`<div class="alert alert-info" style="margin-bottom:14px">${ic('info')}<span>${plural(noT, 'running class has', 'running classes have')} no teacher yet. Families see "Teacher to be confirmed".</span></div>` : ''}
-  <div class="toolbar">${searchBox('acq', UI.acq, 'acSearch', 'Search class or teacher')}<div class="grow"></div><button class="btn btn-pink" data-act="acNew">${ic('plus')}New class</button></div>
+  <div class="toolbar">${searchBox('acq', UI.acq, 'acSearch', 'Search class or teacher')}<div class="grow"></div><button class="btn btn-outline" data-act="acRollover">${ic('calendar')}Start a new term</button><button class="btn btn-pink" data-act="acNew">${ic('plus')}New class</button></div>
   ${tableHTML(['Course', 'Teacher', 'Schedule', 'Length', 'Seats', 'Enrolment', ''], list.map(c => { const a = avail(c), o2o = isO2OClass(c), shown = teacherCanSee(c); return h`<tr>${td('Course', h`<strong>${clsCourse(c).title}</strong>${o2o ? h` ${chip('1:1', 'chip-purple')}` : ''}`)}${td('Teacher', teacherOf(c).missing ? chip('Not assigned', 'chip-yellow') : h`${teacherName(c)}${!shown ? h`<br><span class="small muted">Hidden from teacher until ${plural(min, 'student')} enrol</span>` : ''}`)}${td('Schedule', schedText(c).short)}${td('Length', Math.round(classMinutes(c)) + ' min')}${td('Seats', `${filledCount(c)} / ${c.capacity}`)}${td('Enrolment', chip(a.label, a.cls, a.icon))}${td('', h`<button class="btn btn-outline btn-sm" data-act="acEdit" data-id="${c.id}">Edit</button>`, 'act')}</tr>`; }), { empty: 'No classes match.' })}`;
 }
 function classSettingsTab() {
@@ -184,6 +249,9 @@ function classSettingsTab() {
   return h`<div class="stack"><section class="panel"><h2><span class="l">${ic('clock')}Lesson length</span></h2><p class="muted">The length used for new lessons. "Apply" also changes every existing lesson of that type at once: each keeps its start time and its end time moves. You can still change a single class in its Edit form.</p>
     <div class="grid g2"><form data-form="bulkLen" data-kind="group" novalidate class="stack">${fld({ name: 'len', label: 'Group lessons (minutes)', type: 'number', req: 1, value: +L.group || 60, attrs: 'min="15" max="240" step="5"' })}<button class="btn btn-primary" type="submit">Apply to all ${plural(nGrp, 'group class', 'group classes')}</button></form>
     <form data-form="bulkLen" data-kind="o2o" novalidate class="stack">${fld({ name: 'len', label: 'One-to-one lessons (minutes)', type: 'number', req: 1, value: +L.o2o || 60, attrs: 'min="15" max="240" step="5"' })}<button class="btn btn-primary" type="submit">Apply to all ${plural(nO2O, 'one-to-one lesson')}</button></form></div></section>
+  <section class="panel"><h2><span class="l">${ic('calendar')}Holidays</span></h2><p class="muted">No lessons on these dates: they're left off every timetable, invoice and teacher's pay. To cancel just one class's lesson instead, use Edit on that class.</p>
+    ${(SITE.holidays || []).length ? h`<div class="list" style="margin-bottom:12px">${[...SITE.holidays].sort((a, b) => a.from.localeCompare(b.from)).map(x => h`<div class="li"><div class="grow"><div class="t">${x.name}</div><div class="s">${fmtDate(x.from, 'dmy')}${x.to && x.to !== x.from ? ' – ' + fmtDate(x.to, 'dmy') : ''}</div></div><button class="btn btn-outline btn-sm" data-act="holDel" data-f="${x.from}" data-n="${x.name}">Remove</button></div>`)}</div>` : raw('<p class="muted">No holidays set.</p>')}
+    <form data-form="holAdd" class="form-grid" novalidate>${fld({ name: 'name', label: 'Name', req: 1, ph: 'e.g. Christmas break' })}${fld({ name: 'from', label: 'From', type: 'date', req: 1 })}${fld({ name: 'to', label: 'To (inclusive)', type: 'date', req: 1 })}<div><button class="btn btn-primary" type="submit" style="margin-top:22px">Add holiday</button></div></form></section>
   <section class="panel"><h2><span class="l">${ic('users')}When teachers see a group class</span></h2><p class="muted">A group class stays hidden from its teacher (their dashboard, timetable and class list) until this many students have an active place. One-to-one lessons always show.</p>
     <form data-form="minStudents" novalidate class="row" style="align-items:flex-end">${fld({ name: 'min', label: 'Minimum students', type: 'number', req: 1, value: +SITE.minStudents || 2, attrs: 'min="1" max="30"' })}<button class="btn btn-primary" type="submit">Save</button></form></section></div>`;
 }
@@ -215,19 +283,37 @@ Forms.classForm = async (f, v) => {
     days.push({ d: +v['d_' + i], start: v['s_' + i], end: hhmm(end) });
   }
   if (!f.dataset.id && !v.course) e.course = 'Choose a course.';
+  if (!v.startDate) e.startDate = 'Choose a start date.'; if (!v.endDate || v.endDate < v.startDate) e.endDate = 'Choose an end date after the start.';
   if (!showErrors(f, e)) return;
   if (f.dataset.id) {
-    const c = classById(f.dataset.id), patch = { teacherId: v.teacher, capacity: +v.capacity, days, feeOverride: v.fee === '' ? null : +v.fee, meetingUrl: v.meeting, status: v.status, enrolOpen: v.open === 'open' };
+    const c = classById(f.dataset.id), patch = { teacherId: v.teacher, capacity: +v.capacity, days, startDate: v.startDate, endDate: v.endDate, feeOverride: v.fee === '' ? null : +v.fee, meetingUrl: v.meeting, status: v.status, enrolOpen: v.open === 'open' };
     if (LIVE_BACKEND && c.live) { const r = await api('classes', { method: 'PATCH', body: { id: c.id, ...patch } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } }
     Object.assign(c, patch);
   } else {
-    const row = { id: uid('cl'), courseId: v.course, teacherId: v.teacher, days, term: S.term.name, startDate: S.term.start, endDate: S.term.end, capacity: +v.capacity, meetingUrl: v.meeting, feeOverride: v.fee === '' ? null : +v.fee, enrolOpen: v.open === 'open', status: v.status };
+    const row = { id: uid('cl'), courseId: v.course, teacherId: v.teacher, days, term: S.term.name, startDate: v.startDate, endDate: v.endDate, capacity: +v.capacity, meetingUrl: v.meeting, feeOverride: v.fee === '' ? null : +v.fee, enrolOpen: v.open === 'open', status: v.status };
     if (LIVE_BACKEND) { const r = await api('classes', { method: 'POST', body: row }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } row.id = r.data.class.id; row.live = true; }
     S.classes.push(row);
   }
   save(); closeModal(); toast(f.dataset.id ? 'Class saved. Timetables now show the change.' : `Class created${v.teacher ? ' for ' + pname(v.teacher) : ''}.`);
   if (f.dataset.back) { Actions.atView({ dataset: { id: f.dataset.back } }); }
   render({ keepScroll: true });
+};
+/* New term: copy every running group class into new dates (same course, teacher, times,
+   size and price), optionally moving the current students across. */
+Actions.acRollover = () => {
+  const running = S.classes.filter(c => c.status === 'Running' && !isO2OClass(c));
+  const start = isoAdd(S.term.end > todayISO() ? S.term.end : todayISO(), 7);
+  openModal({ title: 'Start a new term', body: h`<p class="muted">Copies the ${plural(running.length, 'running group class', 'running group classes')} into the new term's dates. One-to-one lessons aren't copied (change their dates in Edit).</p><form data-form="rolloverGo" novalidate><div class="form-grid">${fld({ name: 'name', label: 'Term name', req: 1, value: '', ph: 'e.g. Spring Term 2027', full: 1 })}${fld({ name: 'start', label: 'First day', type: 'date', req: 1, value: start })}${fld({ name: 'end', label: 'Last day', type: 'date', req: 1, value: isoAdd(start, 15 * 7 - 3) })}</div>
+    <div style="margin-top:10px">${chk('move', "Move each class's current students into the new class (their old place is marked Completed). Leave unticked to start every class empty.", true)}</div>
+    <div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">Copy ${plural(running.length, 'class', 'classes')}</button></div></form>` });
+};
+Forms.rolloverGo = async (f, v) => {
+  const e = {}; if (!v.name) e.name = 'Name the term.'; if (!v.start) e.start = 'Choose the first day.'; if (!v.end || v.end <= v.start) e.end = 'Choose a last day after the first.'; if (!showErrors(f, e)) return;
+  if (!LIVE_BACKEND) { toast('Connect the live backend to start a new term.'); return; }
+  const r = await api('classes', { method: 'POST', body: { rollover: { name: v.name, start: v.start, end: v.end, moveStudents: !!v.move } } });
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not copy the classes — please try again.'); return; }
+  closeModal(); toast(`${plural(r.data.created, 'class', 'classes')} copied into ${v.name}${v.move ? `, ${plural(r.data.moved, 'student')} moved across` : ''}.`);
+  await Promise.all([syncCatalog(me()), mirrorEnrolments(me())]); render({ keepScroll: true });
 };
 Actions.acClearSample = async () => {
   if (LIVE_BACKEND) { const r = await api('classes', { method: 'POST', body: { clearUnknownTeachers: true } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not update — please try again.'); return; } }
@@ -247,6 +333,11 @@ Forms.bulkLen = async (f, v) => {
   targets.forEach(c => { c.days = c.days.map(d => ({ ...d, end: hhmm(Math.min(toMin(d.start) + len, 23 * 60 + 59)) })); });
   await saveSettings({ lessonLength: { ...(SITE.lessonLength || {}), [kind]: len } }, `${kind === 'o2o' ? 'One-to-one' : 'Group'} lessons are now ${len} minutes (${plural(targets.length, 'class', 'classes')} updated).`);
 };
+Forms.holAdd = async (f, v) => {
+  const e = {}; if (!v.name) e.name = 'Name it.'; if (!v.from) e.from = 'Choose a start date.'; if (!v.to || v.to < v.from) e.to = 'Choose an end on or after the start.'; if (!showErrors(f, e)) return;
+  await saveSettings({ holidays: [...(SITE.holidays || []), { from: v.from, to: v.to, name: v.name }] }, `${v.name} added. No lessons, charges or pay on those dates.`);
+};
+Actions.holDel = async t => { await saveSettings({ holidays: (SITE.holidays || []).filter(x => !(x.from === t.dataset.f && x.name === t.dataset.n)) }, 'Holiday removed.'); };
 Forms.minStudents = async (f, v) => {
   const n = Math.round(+v.min); if (!showErrors(f, n >= 1 && n <= 30 ? {} : { min: 'Enter a number from 1 to 30.' })) return;
   await saveSettings({ minStudents: n }, `Saved. Teachers now see a group class once ${plural(n, 'student is', 'students are')} enrolled.`);
@@ -277,10 +368,14 @@ Forms.levelPrices = async (f, v) => {
   if (LIVE_BACKEND) { const r = await api('pricing', { method: 'POST', body: { levelPrices: lp } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save prices — please try again.'); return; } lp && Object.assign(lp, r.data.pricing.levelPrices); }
   S.settings = { ...S.settings, levelPrices: { ...(S.settings.levelPrices || {}), ...lp } }; applySiteSettings(); save(); toast('Prices saved.'); render({ keepScroll: true });
 };
-R('/admin/courses', (p, q, u) => adminPage('Courses', 'book-open', 'The course catalogue: what MEA offers', h`${levelPricesPanel()}<div class="toolbar"><div class="grow"></div><button class="btn btn-pink" data-act="coNew">${ic('plus')}New course</button></div>
+function missingPriceLevels() {
+  const used = [...new Set(S.courses.filter(c => c.active).map(c => c.level))], lp = SITE.levelPrices || {};
+  return used.filter(l => !lp[l] || lp[l].group == null || lp[l].one2one == null).map(levelName);
+}
+R('/admin/courses', (p, q, u) => adminPage('Courses', 'book-open', 'The course catalogue: what MEA offers', h`${missingPriceLevels().length ? h`<div class="alert alert-warn" style="margin-bottom:16px">${ic('alert-triangle')}<span><strong>Prices not set for:</strong> ${missingPriceLevels().join(', ')}. Families are shown the course's default fee for these (one-to-one at double) until you save a price below.</span></div>` : ''}${levelPricesPanel()}<div class="toolbar"><div class="grow"></div><button class="btn btn-pink" data-act="coNew">${ic('plus')}New course</button></div>
   ${tableHTML(['Course', 'System', 'Level', 'Fee', 'Visibility', ''], S.courses.map(c => h`<tr>${td('Course', h`<strong>${c.title}</strong>`)}${td('System', SYS[c.sys].short)}${td('Level', levelName(c.level))}${td('Fee', money(levelPrice(c.level, 'group')) + ' / lesson')}${td('Visibility', chip(c.active ? 'Active' : 'Hidden', c.active ? 'chip-green' : 'chip-grey'))}${td('', h`<button class="btn btn-outline btn-sm" data-act="coEdit" data-id="${c.id}">Edit</button>`, 'act')}</tr>`))}
   <section class="panel" style="margin-top:22px"><h2><span class="l">${ic('settings')}Levels and subjects offered</span></h2><p class="muted">Switch off anything MEA is not currently teaching. It disappears from the public site and Course Finder.</p><div class="grid g2"><div>${Object.values(SYS).map(s => h`<h3 style="font-size:1rem">${s.short}</h3>${s.levels.map(l => h`<label class="check" style="padding:6px 0"><input type="checkbox" data-on="toggleOff" data-kind="levels" data-id="${l.id}" ${isOff('levels', l.id) ? '' : raw('checked')}><span>${l.name}</span></label>`)}`)}</div><div><h3 style="font-size:1rem">Subjects</h3>${SUBJECTS.map(s => h`<label class="check" style="padding:6px 0"><input type="checkbox" data-on="toggleOff" data-kind="subjects" data-id="${s.id}" ${isOff('subjects', s.id) ? '' : raw('checked')}><span>${s.name}</span></label>`)}</div></div></section>`), AR);
-Changes.toggleOff = el => { const a = S.off[el.dataset.kind], id = el.dataset.id, i = a.indexOf(id); if (el.checked && i >= 0) a.splice(i, 1); if (!el.checked && i < 0) a.push(id); save(); toast('Saved. The public site has been updated.'); };
+Changes.toggleOff = async el => { const off = { levels: [...S.off.levels], subjects: [...S.off.subjects] }, a = off[el.dataset.kind], id = el.dataset.id, i = a.indexOf(id); if (el.checked && i >= 0) a.splice(i, 1); if (!el.checked && i < 0) a.push(id); await saveSitePart({ off }, 'Saved. The public site has been updated for everyone.'); };
 Actions.coNew = () => openModal({ title: 'New course', body: courseForm(null) });
 Actions.coEdit = t => openModal({ title: 'Edit course', body: courseForm(courseById(t.dataset.id)) });
 Forms.courseForm = async (f, v) => {
@@ -320,21 +415,31 @@ function teacherForm(t) {
 /* Wages: hours each teacher has taught in the pay month (lessons on the timetable that
    have already finished), × their hourly pay. The pay month starts on the day admin sets. */
 function lessonFinished(s, now) { return s.date < now.date || (s.date === now.date && toMin(s.end) <= now.min); }
-function teacherHours(tid, period) {
+/* Pay counts either every finished lesson on the timetable, or (admin's choice) only
+   lessons where the teacher took attendance. Cancelled lessons and holidays never count. */
+function teacherHours(tid, period, taken) {
   const now = ukNow(), to = period.end < now.date ? period.end : now.date; let mins = 0, n = 0;
-  S.classes.filter(c => c.teacherId === tid && c.status !== 'Paused' && teacherCanSee(c)).forEach(cl => classSessions(cl, period.start, to).forEach(s => { if (lessonFinished(s, now)) { mins += Math.max(0, toMin(s.end) - toMin(s.start)); n++; } }));
+  S.classes.filter(c => c.teacherId === tid && c.status !== 'Paused' && teacherCanSee(c)).forEach(cl => classSessions(cl, period.start, to).forEach(s => { if (lessonFinished(s, now) && (!taken || taken.has(cl.id + '|' + s.date))) { mins += Math.max(0, toMin(s.end) - toMin(s.start)); n++; } }));
   return { hours: Math.round(mins / 60 * 100) / 100, lessons: n };
+}
+async function loadAttendanceTaken(period) {
+  const r = await api(`attendance?taken=1&from=${period.start}&to=${period.end}`);
+  UI.attTaken = { key: period.start, set: new Set(r.ok ? r.data.taken.map(x => x.classId + '|' + x.date) : []) };
 }
 function wagesTab() {
   const sd = +SITE.wageMonthStart || 1, shift = Math.min(0, +UI.wageShift || 0), period = periodMonth(todayISO(), sd, shift);
-  const rows = realTeachers().sort((a, b) => a.name.localeCompare(b.name)).map(t => ({ t, ...teacherHours(t.id, period), rate: +t.hourlyRate || 0 }));
+  const byAtt = SITE.wagesFrom === 'attendance', taken = byAtt ? (UI.attTaken && UI.attTaken.key === period.start ? UI.attTaken.set : null) : null;
+  if (byAtt && !taken && LIVE_BACKEND) liveRefresh(loadAttendanceTaken(period));
+  const rows = realTeachers().sort((a, b) => a.name.localeCompare(b.name)).map(t => ({ t, ...teacherHours(t.id, period, byAtt ? (taken || new Set()) : null), rate: +t.hourlyRate || 0 }));
   const total = rows.reduce((a, r) => a + r.hours * r.rate, 0);
   return h`<div class="toolbar"><div class="row" style="gap:6px"><button class="btn btn-outline btn-sm" data-act="wageShift" data-d="-1" aria-label="Previous pay month">${ic('chevron-left')}</button><strong style="min-width:190px;text-align:center">${periodLabel(period, sd)}</strong><button class="btn btn-outline btn-sm" data-act="wageShift" data-d="1" ${shift >= 0 ? raw('disabled') : ''} aria-label="Next pay month">${ic('chevron-right')}</button></div><div class="grow"></div>
     <form data-form="wageStart" class="row" style="align-items:flex-end;gap:8px" novalidate>${fld({ name: 'day', label: 'Pay month starts on day', type: 'number', value: sd, attrs: 'min="1" max="28" style="max-width:90px"' })}<button class="btn btn-outline btn-sm" type="submit">Save</button></form></div>
-  <p class="muted">Hours are counted from the timetable: every lesson in this pay month that has finished${shift === 0 ? ' so far' : ''}. Classes hidden from a teacher (too few students) and paused classes aren't counted.</p>
+  <form data-form="wageOpts" class="panel" style="margin-bottom:14px" novalidate><div class="form-grid">${fld({ name: 'from', label: 'Count hours from', type: 'select', value: SITE.wagesFrom || 'timetable', options: [['timetable', 'The timetable (every finished lesson)'], ['attendance', 'Attendance (only lessons where the teacher took attendance)']] })}<div style="align-self:end">${chk('see', 'Teachers can see their own hours and pay on their dashboard', !!SITE.teachersSeePay)}</div></div><button class="btn btn-outline btn-sm" type="submit" style="margin-top:8px">Save</button></form>
+  <p class="muted">${byAtt ? 'Hours count lessons in this pay month where attendance was taken.' : `Hours count every lesson in this pay month that has finished${shift === 0 ? ' so far' : ''}.`} Cancelled lessons, holidays, paused classes and classes hidden from a teacher (too few students) aren't counted.</p>
   ${tableHTML(['Teacher', 'Lessons', 'Hours', 'Hourly pay', 'Pay'], rows.map(r => h`<tr>${td('Teacher', h`<strong>${r.t.name}</strong>`)}${td('Lessons', r.lessons)}${td('Hours', r.hours)}${td('Hourly pay', h`<form data-form="wageRate" data-id="${r.t.id}" class="row" style="gap:6px;flex-wrap:nowrap" novalidate><label class="sr" for="rate_${r.t.id}">Hourly pay for ${r.t.name}</label><input class="inp" id="rate_${r.t.id}" name="rate" type="number" min="0" step="0.5" value="${r.rate}" style="max-width:100px"><button class="btn btn-outline btn-sm" type="submit">Save</button></form>`)}${td('Pay', h`<strong>${money(r.hours * r.rate)}</strong>`)}</tr>`), { plain: true, empty: 'No teachers yet.' })}
   <p style="margin-top:12px"><strong>Total for ${periodLabel(period, sd)}: ${money(total)}</strong></p>`;
 }
+Forms.wageOpts = async (f, v) => { UI.attTaken = null; await saveSettings({ wagesFrom: v.from, teachersSeePay: !!v.see }, 'Wage settings saved.'); };
 Actions.wageShift = t => { UI.wageShift = Math.min(0, (+UI.wageShift || 0) + +t.dataset.d); render({ keepScroll: true }); };
 Forms.wageStart = async (f, v) => { const n = Math.round(+v.day); if (!showErrors(f, n >= 1 && n <= 28 ? {} : { day: 'Choose a day from 1 to 28.' })) return; UI.wageShift = 0; await saveSettings({ wageMonthStart: n }, `Saved. Pay months now start on day ${n}.`); };
 Forms.wageRate = async (f, v) => {
@@ -478,43 +583,89 @@ Forms.arpGo = async (f, v) => {
   closeModal(); toast(`Password reset for ${r.data.name}.`);
 };
 
+/* Website content (shared with every visitor, stored on the server). */
+async function saveSitePart(patch, okMsg) {
+  if (LIVE_BACKEND) { const r = await api('site', { method: 'PATCH', body: patch }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return false; } }
+  if (patch.notice !== undefined) S.siteNotice = patch.notice;
+  if (patch.off) S.off = patch.off;
+  if (patch.faqs) S.faqs = patch.faqs;
+  if (patch.testimonials) S.testimonials = patch.testimonials;
+  if (patch.storiesShown !== undefined) S.storiesShown = patch.storiesShown;
+  if (patch.legal) S.legal = { ...(S.legal || {}), ...patch.legal };
+  if (patch.details) { S.settings = { ...S.settings, ...patch.details }; applySiteSettings(); }
+  save(); if (okMsg) toast(okMsg); render({ keepScroll: true }); return true;
+}
+
 /* ---- resources ---- */
 R('/admin/resources', (p, q, u) => {
-  const rs = [...S.resources].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 25), cls = S.classes;
-  return adminPage('Learning Resources', 'folder', 'Resource records connected to class and week', h`<section class="panel" style="margin-bottom:20px"><h2>Add a resource</h2><form data-form="adminRes" novalidate><div class="form-grid">${fld({ name: 'class', label: 'Class', type: 'select', req: 1, options: cls.map(c => [c.id, clsCourse(c).title]), full: 1 })}${fld({ name: 'week', label: 'Week', type: 'select', value: weekOf(todayISO()), options: Array.from({ length: 16 }, (_, i) => [i + 1, 'Week ' + (i + 1)]) })}${fld({ name: 'type', label: 'Type', type: 'select', options: ['Lesson slides', 'Worksheet', 'Worked examples', 'Answer sheet', 'Revision guide', 'Video'] })}${fld({ name: 'title', label: 'Title', req: 1, full: 1 })}${fld({ name: 'link', label: 'Google Drive link', type: 'url', req: 1, full: 1, ph: 'https://drive.google.com/…' })}</div><button class="btn btn-primary" type="submit" style="margin-top:14px">Publish</button></form></section>
-  ${tableHTML(['Class', 'Week', 'Title', 'Type', 'Date'], rs.map(r => h`<tr>${td('Class', clsCourse(classById(r.classId)).title)}${td('Week', r.week)}${td('Title', r.title)}${td('Type', r.type)}${td('Date', fmtDate(r.date, 'dmy'))}</tr>`), { plain: true })}`);
+  const rs = [...S.resources].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 25), cls = S.classes.filter(c => c.status === 'Running');
+  return adminPage('Learning Resources', 'folder', 'Lesson resources for each class and week — families in the class are notified', h`<section class="panel" style="margin-bottom:20px"><h2>Add a resource</h2><form data-form="adminRes" novalidate><div class="form-grid">${fld({ name: 'class', label: 'Class', type: 'select', req: 1, options: cls.map(c => [c.id, `${clsCourse(c).title} · ${schedText(c).short}`]), full: 1 })}${fld({ name: 'week', label: 'Week', type: 'select', value: weekOf(todayISO()), options: Array.from({ length: 16 }, (_, i) => [i + 1, 'Week ' + (i + 1)]) })}${fld({ name: 'type', label: 'Type', type: 'select', options: ['Lesson slides', 'Worksheet', 'Worked examples', 'Answer sheet', 'Revision guide', 'Video'] })}${fld({ name: 'title', label: 'Title', req: 1, full: 1 })}${fld({ name: 'link', label: 'Google Drive link', type: 'url', req: 1, full: 1, ph: 'https://drive.google.com/…' })}</div><button class="btn btn-primary" type="submit" style="margin-top:14px">Publish and notify families</button></form></section>
+  ${tableHTML(['Class', 'Week', 'Title', 'Type', 'Date'], rs.map(r => h`<tr>${td('Class', (classById(r.classId) ? clsCourse(classById(r.classId)).title : '–'))}${td('Week', r.week)}${td('Title', r.title)}${td('Type', r.type)}${td('Date', fmtDate(r.date, 'dmy'))}</tr>`), { plain: true, empty: 'No resources published from here yet.' })}`);
 }, AR);
-Forms.adminRes = (f, v) => {
+Forms.adminRes = async (f, v) => {
   const e = {}; if (!v.title) e.title = 'Enter a clear title.'; if (!/^https:\/\//i.test(v.link)) e.link = 'Paste a full link starting with https://'; if (!showErrors(f, e)) return;
-  const cl = classById(v.class), id = uid('r'), co = clsCourse(cl); S.resources.push({ id, classId: cl.id, week: +v.week, topic: co.topics[(+v.week - 1) % co.topics.length], title: v.title, type: v.type, date: todayISO(), link: v.link });
-  notifyClassParents(cl, 'Classes', `New lesson resource: ${v.title} (${co.title}).`, '/my-mea/learning/resource/' + id); save(); toast('Published.'); render({ keepScroll: true });
+  const cl = classById(v.class), co = clsCourse(cl); let id = uid('r'), live = false;
+  if (LIVE_BACKEND && cl.live) { const r = await api('resources', { method: 'POST', body: { classId: cl.id, title: v.title, type: v.type, url: v.link, week: +v.week } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not publish — please try again.'); return; } id = r.data.resource.id; live = true; }
+  S.resources.push({ id, classId: cl.id, week: +v.week, topic: co.topics[(+v.week - 1) % co.topics.length], title: v.title, type: v.type, date: todayISO(), link: v.link, live });
+  save(); toast('Published. Families in the class have been notified.'); render({ keepScroll: true });
 };
 
 /* ---- announcements ---- */
 R('/admin/announcements', (p, q, u) => {
-  const an = S.announcements.filter(a => a.scope === 'site').sort((a, b) => b.date.localeCompare(a.date));
-  return adminPage('Announcements', 'megaphone', 'Site-wide notices and portal announcements', h`<div class="cols-2b"><section class="panel"><h2>Homepage notice</h2><form data-form="siteNotice" novalidate class="stack">${fld({ name: 'notice', label: 'Notice text', value: S.siteNotice, hint: 'Shown at the top of the homepage. Leave blank to hide.' })}<button class="btn btn-primary" type="submit">Save notice</button></form></section>
-  <section class="panel"><h2>Post a portal announcement</h2><form data-form="siteAnn" novalidate class="stack">${fld({ name: 'title', label: 'Title', req: 1 })}${fld({ name: 'body', label: 'Message', type: 'textarea', rows: 3, req: 1 })}<button class="btn btn-primary" type="submit">Post to all families</button></form></section></div>
-  <section class="panel" style="margin-top:20px"><h2>Site-wide announcements</h2><div class="list">${an.map(a => h`<div class="li"><div class="grow"><div class="t">${a.title}</div><div class="s">${a.body}</div></div><div class="w small">${fmtDate(a.date, 'dm')}</div></div>`)}</div></section>`);
+  const an = S.announcements.filter(a => a.scope !== 'class').sort((a, b) => b.date.localeCompare(a.date));
+  const page = adminPage('Announcements', 'megaphone', 'The homepage notice, and announcements to every family or every teacher', h`<div class="cols-2b"><section class="panel"><h2>Homepage notice</h2><form data-form="siteNotice" novalidate class="stack">${fld({ name: 'notice', label: 'Notice text', value: S.siteNotice, hint: 'Shown at the top of the homepage for every visitor. Leave blank to hide.' })}<button class="btn btn-primary" type="submit">Save notice</button></form></section>
+  <section class="panel"><h2>Post an announcement</h2><form data-form="siteAnn" novalidate class="stack">${fld({ name: 'scope', label: 'Send to', type: 'select', value: 'site', options: [['site', 'Every family (My MEA, and by email if they have announcements switched on)'], ['staff', 'Every teacher (their dashboard)']] })}${fld({ name: 'title', label: 'Title', req: 1 })}${fld({ name: 'body', label: 'Message', type: 'textarea', rows: 3, req: 1 })}<button class="btn btn-primary" type="submit">Post announcement</button></form></section></div>
+  <section class="panel" style="margin-top:20px"><h2>Announcements</h2>${an.length ? h`<div class="list">${an.map(a => h`<div class="li"><div class="grow"><div class="t">${a.title} ${chip(a.scope === 'staff' ? 'Teachers' : 'Families', a.scope === 'staff' ? 'chip-purple' : 'chip-blue')}</div><div class="s">${a.body}</div></div><div class="w small">${fmtDate(a.date, 'dm')}</div>${a.live ? h`<button class="btn btn-outline btn-sm" data-act="annDel" data-id="${a.id}">Delete</button>` : ''}</div>`)}</div>` : raw('<p class="muted">No announcements yet.</p>')}</section>`);
+  page.after = () => { if (LIVE_BACKEND) liveRefresh(mirrorAnnouncements(u)); };
+  return page;
 }, AR);
-Forms.siteNotice = (f, v) => { S.siteNotice = v.notice; save(); toast('Homepage notice saved.'); };
-Forms.siteAnn = (f, v) => {
+Forms.siteNotice = async (f, v) => { await saveSitePart({ notice: v.notice || '' }, 'Homepage notice saved for every visitor.'); };
+Forms.siteAnn = async (f, v) => {
   const e = {}; if (!v.title) e.title = 'Enter a title.'; if (!v.body) e.body = 'Write the announcement.'; if (!showErrors(f, e)) return;
-  S.announcements.push({ id: uid('an'), scope: 'site', classId: '', title: v.title, body: v.body, date: todayISO(), by: me().id });
-  S.users.filter(x => x.role === 'parent' && !x.synthetic).forEach(x => addNotif(x.id, 'Announcements', '', `${v.title}: ${v.body}`, '/my-mea/notifications')); save(); toast('Announcement posted.'); render({ keepScroll: true });
+  let a = { id: uid('an'), scope: v.scope, classId: '', title: v.title, body: v.body, date: todayISO(), by: me().id };
+  if (LIVE_BACKEND) { const r = await api('announcements', { method: 'POST', body: { scope: v.scope, title: v.title, body: v.body } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not post — please try again.'); return; } a = { ...r.data.announcement, live: true }; }
+  S.announcements.push(a); save(); f.reset(); toast(v.scope === 'staff' ? 'Posted to every teacher.' : 'Posted to every family.'); render({ keepScroll: true });
+};
+Actions.annDel = async t => {
+  if (LIVE_BACKEND) { const r = await api('announcements', { method: 'DELETE', body: { id: t.dataset.id } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not delete — please try again.'); return; } }
+  S.announcements = S.announcements.filter(a => a.id !== t.dataset.id); save(); toast('Announcement deleted.'); render({ keepScroll: true });
 };
 
-/* ---- content (FAQs, testimonials, teacher profiles) ---- */
+/* ---- content: FAQs, testimonials, success stories, policy pages ---- */
 function faqForm(x) { return h`<form data-form="faqForm" data-id="${x ? x.id : ''}" novalidate>${fld({ name: 'cat', label: 'Category', type: 'select', value: x ? x.cat : FAQ_CATS[0], options: FAQ_CATS })}${fld({ name: 'q', label: 'Question', req: 1, value: x ? x.q : '' })}${fld({ name: 'a', label: 'Answer', type: 'textarea', req: 1, value: x ? x.a : '' })}<div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">Save FAQ</button></div></form>`; }
-R('/admin/content', (p, q, u) => adminPage('Content', 'file-text', 'Edit FAQs, testimonials and teacher profiles without a developer', h`<div class="stack">
+function testiForm(x) { return h`<form data-form="testiForm" data-id="${x ? x.id : ''}" novalidate><div class="form-grid">${fld({ name: 'q', label: 'What they said', type: 'textarea', rows: 3, req: 1, value: x ? x.q : '', full: 1 })}${fld({ name: 'by', label: 'Name (as they agreed to be shown)', req: 1, value: x ? x.by : '' })}${fld({ name: 'role', label: 'Role', value: x ? x.role : 'Parent', ph: 'Parent, Year 11 student…' })}${fld({ name: 'place', label: 'Town or city (optional)', value: x ? x.place : '' })}</div><div style="margin-top:10px">${chk('pub', 'Show on the website (only with their permission)', x ? x.pub : true)}</div><div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">Save testimonial</button></div></form>`; }
+const legalParas = k => ((S.legal || {})[k] && S.legal[k].paras && S.legal[k].paras.length ? S.legal[k].paras : LEGAL[k][1]);
+R('/admin/content', (p, q, u) => adminPage('Content', 'file-text', 'Website text every visitor sees: FAQs, testimonials, success stories and policies', h`<div class="stack">
   <section class="panel"><h2><span class="l">${ic('help-circle')}FAQs</span><button class="btn btn-pink btn-sm" data-act="faqNew">${ic('plus')}Add FAQ</button></h2>${tableHTML(['Category', 'Question', ''], S.faqs.map(x => h`<tr>${td('Category', x.cat)}${td('Question', x.q)}${td('', h`<button class="btn btn-outline btn-sm" data-act="faqEdit" data-id="${x.id}">Edit</button> <button class="btn btn-danger btn-sm" data-act="faqDel" data-id="${x.id}">Delete</button>`, 'act')}</tr>`), { plain: true })}</section>
-  <section class="panel"><h2><span class="l">${ic('star')}Testimonials and stories</span></h2><p class="muted">Publish only verified content with permission.</p>${[...S.testimonials.map((t, i) => ({ k: 'testimonials', i, l: `Testimonial – ${t.by}`, pub: t.pub })), ...S.stories.map((t, i) => ({ k: 'stories', i, l: `Story – ${t.title}`, pub: t.pub }))].map(x => h`<label class="toggle"><span>${x.l}</span><span class="sw"><input type="checkbox" data-on="togglePub" data-k="${x.k}" data-i="${x.i}" ${x.pub ? raw('checked') : ''} aria-label="Published: ${x.l}"><span></span></span></label>`)}</section>
-  <section class="panel"><h2><span class="l">${ic('graduation-cap')}Teacher accounts and profiles</span></h2><p class="muted">Creating, removing and managing teachers — including which profiles are published on the About page — has moved to its own tab.</p>${btn('Go to Teachers', '/admin/teachers', 'btn-outline')}</section></div>`), AR);
+  <section class="panel"><h2><span class="l">${ic('star')}Testimonials</span><button class="btn btn-pink btn-sm" data-act="testiNew">${ic('plus')}Add testimonial</button></h2><p class="muted">Real comments from families, shown on the homepage. Only add them with the person's permission. (The made-up sample testimonials have been removed.)</p>
+    ${(S.testimonials || []).length ? tableHTML(['Comment', 'From', 'Shown', ''], S.testimonials.map(x => h`<tr>${td('Comment', x.q)}${td('From', [x.by, x.role, x.place].filter(Boolean).join(', '))}${td('Shown', chip(x.pub ? 'Yes' : 'Hidden', x.pub ? 'chip-green' : 'chip-grey'))}${td('', h`<button class="btn btn-outline btn-sm" data-act="testiEdit" data-id="${x.id}">Edit</button> <button class="btn btn-danger btn-sm" data-act="testiDel" data-id="${x.id}">Delete</button>`, 'act')}</tr>`), { plain: true }) : raw('<p class="muted">No testimonials yet — the homepage section stays hidden until you add one.</p>')}</section>
+  <section class="panel"><h2><span class="l">${ic('trophy')}Success stories</span></h2><p class="muted">The Student Success page currently has sample stories that aren't real students. They're hidden unless you switch this on.</p><label class="toggle"><span><strong>Show the sample success stories</strong></span><span class="sw"><input type="checkbox" data-on="storiesShown" ${S.storiesShown ? raw('checked') : ''} aria-label="Show the sample success stories"><span></span></span></label></section>
+  <section class="panel"><h2><span class="l">${ic('shield-check')}Policy pages</span></h2><p class="muted">Each line is a paragraph. Pages show a "draft" warning until you tick that the wording is final — have them checked by your legal or data protection adviser first.</p>
+    ${Object.keys(LEGAL).map(k => h`<form data-form="legalForm" data-k="${k}" novalidate class="stack" style="border-top:1px solid var(--line);padding-top:14px;margin-top:14px"><h3 style="margin:0;font-size:1.05rem">${LEGAL[k][0]} ${(S.legal || {})[k] && S.legal[k].final ? chip('Final', 'chip-green') : chip('Draft', 'chip-yellow')}</h3>${fld({ name: 'text', label: 'Wording', type: 'textarea', rows: 6, value: legalParas(k).join('\n') })}${chk('final', 'This is the final, approved wording (removes the draft warning)', (S.legal || {})[k] && S.legal[k].final)}<div><button class="btn btn-primary btn-sm" type="submit">Save ${LEGAL[k][0]}</button> <a class="btn btn-outline btn-sm" href="#/${k}" target="_blank">View page</a></div></form>`)}</section>
+  <section class="panel"><h2><span class="l">${ic('graduation-cap')}Teacher profiles</span></h2><p class="muted">Teachers, and whether their qualifications are shown to families, are managed in the Teachers tab.</p>${btn('Go to Teachers', '/admin/teachers', 'btn-outline')}</section></div>`), AR);
 Actions.faqNew = () => openModal({ title: 'Add FAQ', body: faqForm(null) });
 Actions.faqEdit = t => openModal({ title: 'Edit FAQ', body: faqForm(S.faqs.find(x => x.id === t.dataset.id)) });
-Actions.faqDel = t => { S.faqs = S.faqs.filter(x => x.id !== t.dataset.id); save(); toast('FAQ deleted.'); render({ keepScroll: true }); };
-Forms.faqForm = (f, v) => { const e = {}; if (!v.q) e.q = 'Enter the question.'; if (!v.a) e.a = 'Enter the answer.'; if (!showErrors(f, e)) return; if (f.dataset.id) Object.assign(S.faqs.find(x => x.id === f.dataset.id), { cat: v.cat, q: v.q, a: v.a }); else S.faqs.push({ id: uid('f'), cat: v.cat, q: v.q, a: v.a }); save(); closeModal(); toast('FAQ saved.'); render({ keepScroll: true }); };
-Changes.togglePub = el => { S[el.dataset.k][+el.dataset.i].pub = el.checked; save(); toast('Saved.'); };
+Actions.faqDel = async t => { await saveSitePart({ faqs: S.faqs.filter(x => x.id !== t.dataset.id) }, 'FAQ deleted.'); };
+Forms.faqForm = async (f, v) => {
+  const e = {}; if (!v.q) e.q = 'Enter the question.'; if (!v.a) e.a = 'Enter the answer.'; if (!showErrors(f, e)) return;
+  const faqs = f.dataset.id ? S.faqs.map(x => x.id === f.dataset.id ? { ...x, cat: v.cat, q: v.q, a: v.a } : x) : [...S.faqs, { id: uid('f'), cat: v.cat, q: v.q, a: v.a }];
+  if (await saveSitePart({ faqs }, 'FAQ saved for every visitor.')) closeModal();
+};
+Actions.testiNew = () => openModal({ title: 'Add testimonial', body: testiForm(null) });
+Actions.testiEdit = t => openModal({ title: 'Edit testimonial', body: testiForm((S.testimonials || []).find(x => x.id === t.dataset.id)) });
+Actions.testiDel = async t => { await saveSitePart({ testimonials: (S.testimonials || []).filter(x => x.id !== t.dataset.id) }, 'Testimonial deleted.'); };
+Forms.testiForm = async (f, v) => {
+  const e = {}; if (!v.q) e.q = 'Enter what they said.'; if (!v.by) e.by = 'Enter their name.'; if (!showErrors(f, e)) return;
+  const row = { id: f.dataset.id || uid('t'), q: v.q, by: v.by, role: v.role, place: v.place, pub: !!v.pub };
+  const list = f.dataset.id ? (S.testimonials || []).map(x => x.id === row.id ? row : x) : [...(S.testimonials || []), row];
+  if (await saveSitePart({ testimonials: list }, 'Testimonial saved.')) closeModal();
+};
+Changes.storiesShown = async el => { await saveSitePart({ storiesShown: el.checked }, el.checked ? 'Sample stories are now shown.' : 'Sample stories are hidden.'); };
+Forms.legalForm = async (f, v) => {
+  const k = f.dataset.k, paras = (v.text || '').split('\n').map(x => x.trim()).filter(Boolean);
+  if (!paras.length) { toast('Write at least one paragraph.'); return; }
+  await saveSitePart({ legal: { [k]: { paras, final: !!v.final } } }, `${LEGAL[k][0]} saved.`);
+};
 Changes.toggleTeacher = async el => {
   const t = userById(el.dataset.id);
   if (LIVE_BACKEND && t.live) { const r = await api('teachers', { method: 'PATCH', body: { id: t.id, publish: el.checked } }); if (!r.ok) { el.checked = !el.checked; toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } }
@@ -523,15 +674,28 @@ Changes.toggleTeacher = async el => {
 
 /* ---- support queue ---- */
 function adminSupport(p, q, u) {
-  const tab = p.id || q.tab === 'messages' ? 'messages' : 'enquiries';
+  const tab = q.tab === 'all' ? 'all' : p.id || q.tab === 'messages' ? 'messages' : 'enquiries';
   let body, active = null;
-  if (tab === 'messages') { const list = myThreads(u); active = p.id ? openThread(u, p.id) : (window.innerWidth > 820 && list[0] ? openThread(u, list[0].id) : null); body = messagesPane(u, list, active, '/admin/support', ''); }
+  if (tab === 'messages') { const list = myThreads(u); active = p.id ? openThread(u, p.id) : (window.innerWidth > 820 && list[0] ? openThread(u, list[0].id) : null); body = messagesPane(u, list, active, '/admin/support', '/admin/message-new'); }
+  else if (tab === 'all') body = allConversationsPane();
   else body = h`${LIVE_BACKEND ? h`<div class="row" style="justify-content:flex-end;margin-bottom:10px"><button class="btn btn-outline btn-sm" data-act="enqRefresh">${ic('refresh')}Refresh</button></div>` : ''}${tableHTML(['Ref', 'From', 'Topic', 'Team', 'Message', 'Status'], [...S.enquiries].reverse().map(x => h`<tr>${td('Ref', x.ref)}${td('From', h`<strong>${x.name}</strong><br><span class="small muted">${x.email}</span>`)}${td('Topic', x.topic)}${td('Team', x.team)}${td('Message', x.message)}${td('Status', h`<select class="sel" data-on="enqStatus" data-id="${x.id}" aria-label="Status for ${x.ref}" style="min-width:130px">${['New', 'Open', 'Resolved'].map(s => h`<option ${x.status === s ? raw('selected') : ''}>${s}</option>`)}</select>`)}</tr>`), { plain: true, empty: 'No enquiries yet.' })}`;
-  const page = adminPage('Support Queue', 'headset', 'Enquiries are labelled and routed to the right team', h`<div class="tabs"><a href="#/admin/support" ${tab === 'enquiries' ? raw('aria-current="page"') : ''}>Enquiries</a><a href="#/admin/support?tab=messages" ${tab === 'messages' ? raw('aria-current="page"') : ''}>Parent messages</a></div>${body}`);
-  page.after = () => { if (LIVE_BACKEND && tab === 'messages') { liveRefresh(refreshThreads(u, p.id)); } };
+  const page = adminPage('Support Queue', 'headset', 'Enquiries are labelled and routed to the right team', h`<div class="tabs"><a href="#/admin/support" ${tab === 'enquiries' ? raw('aria-current="page"') : ''}>Enquiries</a><a href="#/admin/support?tab=messages" ${tab === 'messages' ? raw('aria-current="page"') : ''}>MEA inbox</a><a href="#/admin/support?tab=all" ${tab === 'all' ? raw('aria-current="page"') : ''}>All conversations</a></div>${body}`);
+  page.after = () => { if (LIVE_BACKEND && tab === 'messages') { liveRefresh(refreshThreads(u, p.id)); } if (LIVE_BACKEND && tab === 'all') liveRefresh(loadAllThreads()); };
   return page;
 }
 R('/admin/support', adminSupport, AR); R('/admin/support/:id', adminSupport, AR);
+/* Read-only view of every conversation — including between teachers and families — for
+   safeguarding. Reading here doesn't mark anything as read for the people in it. */
+async function loadAllThreads() { const r = await api('messages?all=1'); UI.allThreads = r.ok ? r.data.threads : []; }
+function allConversationsPane() {
+  const list = UI.allThreads, open = UI.auditOpen;
+  if (!list) return h`<p class="muted">Loading…</p>`;
+  const who = id => id === 'admin' ? 'MEA Support Team' : (userById(id) || { name: 'Unknown' }).name;
+  return h`<p class="muted">Every conversation on the site, read-only — for safeguarding checks. Opening one here doesn't mark it as read for the people in it.</p>
+  <div class="msgs ${open ? 'has-conv' : ''}"><div class="lst">${list.length ? list.map(t => h`<a class="th" href="#" data-act="auditOpen" data-id="${t.id}" ${open && open.id === t.id ? raw('aria-current="true"') : ''} style="text-decoration:none;color:inherit"><b><span>${who(t.parentId)} ↔ ${who(t.staffId)}</span></b><div class="small strong">${t.subject}</div><span class="small muted">${t.lastAt || t.createdAt ? fmtDate(new Date(t.lastAt || t.createdAt).toISOString().slice(0, 10), 'dmy') : ''}</span></a>`) : raw('<p class="muted" style="padding:16px">No conversations yet.</p>')}</div>
+  <div class="conv">${open ? h`<div class="hd">${open.subject} <span class="muted small" style="font-weight:400">· ${who(open.parentId)} ↔ ${who(open.staffId)} · read-only</span></div><div class="bd">${(open.messages || []).map(m => h`<div class="bub ${m.from === open.parentId ? '' : 'me'}">${m.body}<small>${who(m.from)} · ${new Date(m.at).toLocaleString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</small></div>`)}</div>` : h`<div class="bd" style="align-items:center;justify-content:center;color:var(--muted)">Select a conversation</div>`}</div></div>`;
+}
+Actions.auditOpen = async (t, e) => { if (e) e.preventDefault(); const th = (UI.allThreads || []).find(x => x.id === t.dataset.id); const r = await api('messages?audit=1&thread=' + encodeURIComponent(t.dataset.id)); UI.auditOpen = { ...th, messages: r.ok ? r.data.messages : [] }; render({ keepScroll: true }); };
 Actions.enqRefresh = async () => { toast('Checking for new enquiries…'); await mirrorEnquiries(me()); render({ keepScroll: true }); toast('Up to date.'); };
 Changes.enqStatus = async el => {
   const q = S.enquiries.find(x => x.id === el.dataset.id);
@@ -543,11 +707,34 @@ Changes.enqStatus = async el => {
 };
 
 /* ---- reports ---- */
+function reportsMoney() {
+  const months = Array.from({ length: 6 }, (_, n) => { const d = new Date(todayISO() + 'T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() - n, 1); return d.toISOString().slice(0, 7); });
+  const inv = S.invoices.filter(i => i.status !== 'Cancelled'), refunds = i => (i.refunds || []).reduce((a, r) => a + r.amount, 0);
+  const rows = months.map(m => ({ m, invoiced: inv.filter(i => (i.issued || '').startsWith(m)).reduce((a, i) => a + invoiceTotals(i).total, 0), paid: inv.filter(i => (i.paidOn || '').startsWith(m)).reduce((a, i) => a + invoiceTotals(i).total, 0), refunded: inv.reduce((a, i) => a + (i.refunds || []).filter(r => r.date.startsWith(m)).reduce((x, r) => x + r.amount, 0), 0) }));
+  const due = inv.filter(i => i.status === 'Due'), over = due.filter(isOverdue);
+  const wp = periodMonth(todayISO(), SITE.wageMonthStart), wages = realTeachers().reduce((a, t) => a + teacherHours(t.id, wp, SITE.wagesFrom === 'attendance' && UI.attTaken && UI.attTaken.key === wp.start ? UI.attTaken.set : null).hours * (+t.hourlyRate || 0), 0);
+  return h`<div class="sumcards"><div class="sum"><span class="ico c-yellow">${ic('credit-card')}</span><div><div class="lab">Outstanding now</div><div class="val">${money(due.reduce((a, i) => a + invoiceTotals(i).total, 0))}</div><div class="sm">${plural(due.length, 'invoice')}</div></div></div><div class="sum"><span class="ico c-pink">${ic('alert-triangle')}</span><div><div class="lab">Overdue</div><div class="val">${money(over.reduce((a, i) => a + invoiceTotals(i).total, 0))}</div><div class="sm">${plural(over.length, 'invoice')}</div></div></div>${canAdmin('wages') ? h`<div class="sum"><span class="ico c-purple">${ic('graduation-cap')}</span><div><div class="lab">Teacher pay so far this pay month</div><div class="val">${money(wages)}</div><div class="sm">${periodLabel(wp, SITE.wageMonthStart)}</div></div></div>` : ''}</div>
+  ${tableHTML(['Month', 'Invoiced', 'Paid', 'Refunded', 'Net received'], rows.map(r => h`<tr>${td('Month', fmtDate(r.m + '-01', 'my'))}${td('Invoiced', money(r.invoiced))}${td('Paid', money(r.paid))}${td('Refunded', money(r.refunded))}${td('Net received', h`<strong>${money(r.paid - r.refunded)}</strong>`)}</tr>`), { plain: true })}
+  <p class="form-note">"Paid" counts invoices by the date they were paid. Cancelled invoices aren't included.</p>`;
+}
+function reportsClasses() {
+  const rows = S.classes.filter(c => c.status === 'Running').map(c => ({ c, act: activeCount(c), pend: S.enrolments.filter(e => e.classId === c.id && ['Pending Confirmation', 'Awaiting Payment'].includes(e.status)).length, wl: S.enrolments.filter(e => e.classId === c.id && e.status === 'Waitlisted').length })).sort((a, b) => b.act - a.act);
+  return tableHTML(['Class', 'Teacher', 'Active', 'Pending', 'Waitlist', 'Capacity', 'Fill'], rows.map(x => h`<tr>${td('Class', h`<strong>${clsCourse(x.c).title}</strong><br><span class="small muted">${schedText(x.c).short}</span>`)}${td('Teacher', teacherName(x.c))}${td('Active', x.act)}${td('Pending', x.pend)}${td('Waitlist', x.wl)}${td('Capacity', x.c.capacity)}${td('Fill', h`<strong>${Math.round(x.act * 100 / Math.max(1, x.c.capacity))}%</strong>`)}</tr>`), { plain: true, empty: 'No running classes.' });
+}
+async function loadAuditLog() { const r = await api('admin-tools?log=1'); UI.auditLog = r.ok ? r.data.log : []; }
+function reportsLog() {
+  if (!UI.auditLog) return h`<p class="muted">Loading…</p>`;
+  return h`<p class="muted">Who did what in the admin portal, newest first (kept for 12 months).</p>${tableHTML(['When', 'Who', 'What', 'Details'], UI.auditLog.map(l => h`<tr>${td('When', new Date(l.at).toLocaleString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}${td('Who', l.who)}${td('What', l.action)}${td('Details', h`<span class="small">${l.detail}</span>`)}</tr>`), { plain: true, empty: 'Nothing logged yet.' })}`;
+}
 R('/admin/reports', (p, q, u) => {
+  const tab = ['money', 'classes', 'log'].includes(q.tab) ? q.tab : 'enrolments';
+  const tabs = [['enrolments', 'Enrolments'], ...(canAdmin('invoices') ? [['money', 'Money']] : []), ['classes', 'Class sizes'], ['log', 'Activity log']];
+  const head = h`<div class="tabs">${tabs.map(([id, l]) => h`<a href="#/admin/reports${id === 'enrolments' ? '' : qs({ tab: id })}" ${tab === id ? raw('aria-current="page"') : ''}>${l}</a>`)}</div>`;
+  if (tab !== 'enrolments') { const page = adminPage('Reports & Export', 'bar-chart', 'Enrolments, money, class sizes and the activity log', h`${head}${tab === 'money' ? reportsMoney() : tab === 'classes' ? reportsClasses() : reportsLog()}`); page.after = () => { if (LIVE_BACKEND && tab === 'log') liveRefresh(loadAuditLog()); if (LIVE_BACKEND && tab === 'money') liveRefresh(mirrorAllInvoices(u)); }; return page; }
   const F = { sys: q.system || '', status: q.status || '', level: q.level || '' };
   const rows = S.enrolments.map(e => ({ e, k: childById(e.childId), cl: classById(e.classId) })).filter(x => x.k && (!F.status || x.e.status === F.status) && (!F.sys || clsCourse(x.cl).sys === F.sys) && (!F.level || clsCourse(x.cl).level === F.level));
   UI.reportRows = rows.map(x => [x.k.first + ' ' + x.k.last, x.k.stage, pname(x.k.parentId), clsCourse(x.cl).title, x.e.status]);
-  return adminPage('Reports & Export', 'bar-chart', 'Export the current filtered view rather than the whole database', h`<div class="toolbar"><div class="field"><label for="rs">Education system</label><select class="sel" id="rs" data-on="rep" data-k="system"><option value="">All</option>${Object.values(SYS).map(s => h`<option value="${s.id}" ${F.sys === s.id ? raw('selected') : ''}>${s.short}</option>`)}</select></div><div class="field"><label for="rl">Level</label><select class="sel" id="rl" data-on="rep" data-k="level"><option value="">All</option>${Object.values(SYS).flatMap(s => s.levels).map(l => h`<option value="${l.id}" ${F.level === l.id ? raw('selected') : ''}>${l.name}</option>`)}</select></div><div class="field"><label for="rt">Status</label><select class="sel" id="rt" data-on="rep" data-k="status"><option value="">All</option>${['Active', 'Pending Confirmation', 'Waitlisted', 'Completed', 'Withdrawn', 'Declined'].map(s => h`<option ${F.status === s ? raw('selected') : ''}>${s}</option>`)}</select></div><div class="grow"></div><button class="btn btn-primary" data-act="copyCsv">${ic('copy')}Copy CSV</button></div>
+  return adminPage('Reports & Export', 'bar-chart', 'Enrolments, money, class sizes and the activity log', h`${head}<div class="toolbar"><div class="field"><label for="rs">Education system</label><select class="sel" id="rs" data-on="rep" data-k="system"><option value="">All</option>${Object.values(SYS).map(s => h`<option value="${s.id}" ${F.sys === s.id ? raw('selected') : ''}>${s.short}</option>`)}</select></div><div class="field"><label for="rl">Level</label><select class="sel" id="rl" data-on="rep" data-k="level"><option value="">All</option>${Object.values(SYS).flatMap(s => s.levels).map(l => h`<option value="${l.id}" ${F.level === l.id ? raw('selected') : ''}>${l.name}</option>`)}</select></div><div class="field"><label for="rt">Status</label><select class="sel" id="rt" data-on="rep" data-k="status"><option value="">All</option>${['Active', 'Pending Confirmation', 'Waitlisted', 'Completed', 'Withdrawn', 'Declined'].map(s => h`<option ${F.status === s ? raw('selected') : ''}>${s}</option>`)}</select></div><div class="grow"></div><button class="btn btn-primary" data-act="copyCsv">${ic('copy')}Copy CSV</button></div>
   <p class="muted"><strong>${rows.length}</strong> enrolments in this view.</p>${tableHTML(['Child', 'Stage', 'Parent', 'Course', 'Status'], UI.reportRows.slice(0, 40).map(r => h`<tr>${r.map((c, i) => td(['Child', 'Stage', 'Parent', 'Course', 'Status'][i], c))}</tr>`), { plain: true, empty: 'No matching enrolments.' })}${rows.length > 40 ? h`<p class="form-note">Preview shows the first 40 rows. The copied CSV contains all ${rows.length}.</p>` : ''}`);
 }, AR);
 Changes.rep = el => setQuery({ [el.dataset.k]: el.value });
@@ -591,6 +778,7 @@ R('/admin/setup', (p, q, u) => {
   const page = adminPage('Setup & Integrations', 'key', 'A real backend, mostly with no third-party account needed — just Netlify itself', h`
   ${statusCard}${emailCard}${paymentsCard}
   <div class="row" style="margin-bottom:20px">${btn2('Check connection again', 'recheckBackend', 'refresh')}</div>
+  <section class="panel" style="margin-bottom:20px"><h2><span class="l">${ic('clock')}Daily tasks</span></h2><p class="muted">Every morning the site sends lesson reminders for the next day, chases unpaid invoices, takes families off classes once their leaving date has passed, and (if switched on) creates the monthly invoices and releases unpaid held places. ${UI.lastDaily ? h`Last run: <strong>${UI.lastDaily.date}</strong> — ${plural(UI.lastDaily.reminders || 0, 'reminder')}, ${plural(UI.lastDaily.invoiceReminders || 0, 'invoice reminder')}, ${plural(UI.lastDaily.left || 0, 'family', 'families')} left a class.` : ''}</p>${LIVE_BACKEND ? h`<button class="btn btn-outline" data-act="runDaily">${ic('refresh')}Run them now</button>` : ''}</section>
   <div class="stack">
     <section class="panel"><h2><span class="l">${ic('key')}How this works</span></h2><p class="muted mb0">This site's accounts, catalogue, enrolments, homework and messages all run on <strong>Netlify Functions</strong> (small bits of server code) and <strong>Netlify Blobs</strong> (Netlify's own built-in storage) — both included automatically with any Netlify site, at no extra cost for this scale of use. No account to create, no API key to paste, for any of that. Only real email (step 3) needs a small, optional third-party service.</p></section>
 
@@ -636,56 +824,93 @@ R('/admin/setup', (p, q, u) => {
       ${fld({ name: 'youtube', label: 'YouTube URL', value: SITE.social.youtube || '' })}${fld({ name: 'linkedin', label: 'LinkedIn URL', value: SITE.social.linkedin || '' })}
       ${fld({ name: 'tiktok', label: 'TikTok URL', value: SITE.social.tiktok || '' })}
     </div><button class="btn btn-primary" type="submit" style="margin-top:16px">Save site details</button></form></section>`);
-  page.after = () => { if (LIVE_BACKEND && !UI.storageSettings) liveRefresh(loadStorageSettings()); };
+  page.after = () => { if (LIVE_BACKEND && !UI.storageSettings) liveRefresh(loadStorageSettings()); if (LIVE_BACKEND) liveRefresh(api('admin-tools').then(r => { UI.lastDaily = r.ok ? r.data.lastRun : null; })); };
   return page;
 }, AR);
+Actions.runDaily = async t => {
+  t.disabled = true; toast('Running the daily tasks…');
+  const r = await api('admin-tools', { method: 'POST', body: {} }); t.disabled = false;
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not run them — please try again.'); return; }
+  UI.lastDaily = r.data.result; toast(`Done: ${plural(r.data.result.reminders || 0, 'lesson reminder')}, ${plural(r.data.result.invoiceReminders || 0, 'invoice reminder')} sent.`); render({ keepScroll: true });
+};
 function btn2(label, act, icon) { return h`<button class="btn btn-outline" data-act="${act}">${ic(icon)}${label}</button>`; }
 Forms.siteDetails = async (f, v) => {
   const e = {}; if (!v.name) e.name = 'Enter an organisation name.'; if (!isEmail(v.email)) e.email = 'Enter a valid email address.'; if (!showErrors(f, e)) return;
-  S.settings = { ...S.settings, name: v.name, tagline: v.tagline, phone: v.phone, phoneHref: v.phoneHref, email: v.email, whatsapp: v.whatsapp, hours: v.hours,
-    siblingDiscount: +v.siblingDiscount || 0, multiCourseLessons: +v.multiCourseLessons || 0, multiCourseDiscount: +v.multiCourseDiscount || 0,
-    social: Object.fromEntries(['facebook', 'instagram', 'youtube', 'linkedin', 'tiktok'].map(k => [k, v[k]]).filter(([, val]) => val)) };
-  if (LIVE_BACKEND) { const r = await api('pricing', { method: 'POST', body: { siblingDiscount: S.settings.siblingDiscount, multiCourseLessons: S.settings.multiCourseLessons, multiCourseDiscount: S.settings.multiCourseDiscount } }); if (!r.ok) toast('Saved here, but the discounts could not be saved for everyone — try again.'); }
-  applySiteSettings(); save(); toast('Site details saved.'); render({ keepScroll: true });
+  const social = Object.fromEntries(['facebook', 'instagram', 'youtube', 'linkedin', 'tiktok'].map(k => [k, v[k]]).filter(([, val]) => val));
+  if (Object.values(social).some(x => !/^https:\/\//i.test(x))) { toast('Social links must be full addresses starting with https://'); return; }
+  const details = { name: v.name, tagline: v.tagline, phone: v.phone, phoneHref: v.phoneHref, email: v.email, whatsapp: v.whatsapp, hours: v.hours, social };
+  if (LIVE_BACKEND) { const r = await api('pricing', { method: 'POST', body: { siblingDiscount: +v.siblingDiscount || 0, multiCourseLessons: +v.multiCourseLessons || 0, multiCourseDiscount: +v.multiCourseDiscount || 0 } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save the discounts — please try again.'); return; } }
+  S.settings = { ...S.settings, siblingDiscount: +v.siblingDiscount || 0, multiCourseLessons: +v.multiCourseLessons || 0, multiCourseDiscount: +v.multiCourseDiscount || 0 };
+  await saveSitePart({ details }, 'Site details saved — every visitor now sees them.');
 };
 
 /* ---- invoices & payments ---- */
+const isOverdue = i => i.status === 'Due' && i.due && i.due < todayISO();
+const invChip = i => isOverdue(i) ? chip('Overdue', 'chip-red', 'alert-triangle') : i.status === 'Cancelled' ? chip('Cancelled', 'chip-grey', 'x') : /Refund/.test(i.status) ? chip(i.status, 'chip-purple', 'refresh') : statusChip(i.status);
 R('/admin/invoices', (p, q, u) => {
-  const term = (UI.invq || '').toLowerCase();
-  const list = S.invoices.filter(i => !term || (i.id + ' ' + pname(i.parentId) + ' ' + i.period).toLowerCase().includes(term)).sort((a, b) => (b.issued || '').localeCompare(a.issued || ''));
-  const totalDue = list.filter(i => i.status === 'Due').reduce((a, i) => a + invoiceTotals(i).total, 0);
-  return adminPage('Invoices & Payments', 'credit-card', 'Generate monthly invoices and track payment', h`
+  const term = (UI.invq || '').toLowerCase(), F = q.f || '';
+  const all = S.invoices.filter(i => !term || (i.id + ' ' + pname(i.parentId) + ' ' + i.period).toLowerCase().includes(term)).sort((a, b) => (b.issued || '').localeCompare(a.issued || ''));
+  const list = all.filter(i => !F || (F === 'overdue' ? isOverdue(i) : F === 'due' ? i.status === 'Due' : F === 'paid' ? ['Paid', 'Part refunded', 'Refunded'].includes(i.status) : i.status === 'Cancelled'));
+  const dueL = all.filter(i => i.status === 'Due'), over = all.filter(isOverdue), sumOf = l => l.reduce((a, i) => a + invoiceTotals(i).total, 0);
+  const bm = periodMonth(todayISO(), SITE.billingMonthStart);
+  return adminPage('Invoices & Payments', 'credit-card', 'Invoices, payments, refunds and the monthly billing run', h`
   <div class="sumcards">
-    <div class="sum"><span class="ico c-yellow">${ic('credit-card')}</span><div><div class="lab">Total outstanding</div><div class="val">${money(totalDue)}</div><div class="sm">${plural(list.filter(i => i.status === 'Due').length, 'invoice')} due</div></div></div>
-    <div class="sum"><span class="ico c-green">${ic('check-circle')}</span><div><div class="lab">Paid this list</div><div class="val">${list.filter(i => i.status === 'Paid').length}</div><div class="sm">of ${list.length} shown</div></div></div>
+    <div class="sum"><span class="ico c-yellow">${ic('credit-card')}</span><div><div class="lab">Outstanding</div><div class="val">${money(sumOf(dueL))}</div><div class="sm">${plural(dueL.length, 'invoice')} unpaid</div></div></div>
+    <a class="sum" href="#/admin/invoices?f=overdue" style="text-decoration:none;color:inherit"><span class="ico c-pink">${ic('alert-triangle')}</span><div><div class="lab">Overdue</div><div class="val">${money(sumOf(over))}</div><div class="sm">${plural(over.length, 'invoice')}</div></div></a>
   </div>
-  <section class="panel" style="margin-bottom:20px"><h2><span class="l">${ic('calendar')}Billing month</span></h2><p class="muted">The day each family's billing month starts. "Pay monthly" covers the lessons from today until the end of the current billing month. Currently: ${periodLabel(periodMonth(todayISO(), SITE.billingMonthStart), SITE.billingMonthStart)}.</p>
-    <form data-form="billStart" class="row" style="align-items:flex-end" novalidate>${fld({ name: 'day', label: 'Billing month starts on day', type: 'number', value: +SITE.billingMonthStart || 1, attrs: 'min="1" max="28"' })}<button class="btn btn-outline" type="submit">Save</button></form></section>
-  <section class="panel" style="margin-bottom:20px"><h2><span class="l">${ic('zap')}Generate this month's invoices</span></h2><p class="muted">Creates one real invoice per family with an active enrolment. Fees are per lesson — each line is costed from that class's real weekly schedule, using whichever billing period (monthly or termly) the family chose when they enrolled. Each student's first lesson with a new teacher is free and comes off automatically. Clicking again creates another set for the period you enter, so only generate each period once.</p>
-    <form data-form="genInvoices" class="form-grid" novalidate>${fld({ name: 'period', label: 'Billing period', value: periodLabel(periodMonth(todayISO(), SITE.billingMonthStart), SITE.billingMonthStart) })}${fld({ name: 'dueDate', label: 'Due date', type: 'date', req: 1, value: isoAdd(todayISO(), 10) })}${fld({ name: 'siblingDiscountPct', label: 'Sibling discount % (2+ children)', type: 'number', value: SITE.siblingDiscount || 0 })}<div><button class="btn btn-primary" type="submit" style="margin-top:22px">Generate invoices</button></div></form></section>
+  <section class="panel" style="margin-bottom:20px"><h2><span class="l">${ic('zap')}Billing run</span></h2><p class="muted">Creates one invoice per family for their active places this billing month (${periodLabel(bm, SITE.billingMonthStart)}), using each family's chosen billing (monthly, termly or a custom block). Anyone already billed for this month, term or block is skipped, so it's safe to run again — nobody is charged twice. Cancelled lessons, holidays and paused weeks aren't charged, and each student's first lesson with a new teacher is free.</p>
+    <form data-form="genInvoices" class="form-grid" novalidate>${fld({ name: 'period', label: 'Invoice label', value: periodLabel(bm, SITE.billingMonthStart) })}${fld({ name: 'dueDate', label: 'Due date', type: 'date', req: 1, value: isoAdd(todayISO(), 7) })}${fld({ name: 'siblingDiscountPct', label: 'Sibling discount % (2+ children)', type: 'number', value: SITE.siblingDiscount || 0 })}<div><button class="btn btn-primary" type="submit" style="margin-top:22px">Create invoices now</button></div></form></section>
+  <section class="panel" style="margin-bottom:20px"><h2><span class="l">${ic('settings')}Billing settings</span></h2>
+    <form data-form="billSettings" novalidate><div class="form-grid">${fld({ name: 'day', label: 'Billing month starts on day', type: 'number', value: +SITE.billingMonthStart || 1, attrs: 'min="1" max="28"', hint: '"Pay monthly" covers lessons from today to the end of the billing month.' })}${fld({ name: 'release', label: 'Release a held place if its first invoice is overdue by (days)', type: 'number', value: +SITE.releaseUnpaidDays || 0, attrs: 'min="0" max="60"', hint: '0 = never. The family is emailed and the place offered to the waitlist.' })}</div>
+    <div style="margin-top:8px">${chk('auto', 'Create every family\u2019s invoice automatically on the first day of each billing month (due 7 days later)', !!SITE.autoInvoices)}</div>
+    <p class="form-note">Families are emailed each new invoice, a reminder 2 days before it's due, and reminders 1 and 7 days after if it's unpaid.</p><button class="btn btn-outline" type="submit">Save billing settings</button></form></section>
   ${!PAYMENTS_CONFIGURED ? h`<div class="alert alert-warn" style="margin-bottom:16px">${ic('alert-triangle')}<span>Online card payment isn't connected yet — families can still see these invoices, but "Pay Now" won't appear until Stripe is set up in Admin → Setup &amp; Integrations.</span></div>` : ''}
-  <div class="toolbar">${searchBox('invq', UI.invq, 'invSearch', 'Search invoice, parent or period')}<div class="grow"></div>${LIVE_BACKEND ? h`<button class="btn btn-outline btn-sm" data-act="invRefresh">${ic('refresh')}Refresh</button>` : ''}</div>
-  ${tableHTML(['Invoice', 'Parent', 'Period', 'Amount', 'Due', 'Status', ''], list.slice(0, 60).map(i => h`<tr>${td('Invoice', i.id)}${td('Parent', pname(i.parentId))}${td('Period', i.period)}${td('Amount', money(invoiceTotals(i).total))}${td('Due', fmtDate(i.due, 'dmy'))}${td('Status', statusChip(i.status))}${td('', i.status === 'Due' ? h`<button class="btn btn-outline btn-sm" data-act="markPaidManual" data-parent="${i.parentId}" data-id="${i.id}">Mark paid</button>` : '', 'act')}</tr>`), { plain: true, empty: 'No invoices yet — generate this month\u2019s above.' })}`);
+  <div class="toolbar"><div class="pills" role="group" aria-label="Filter invoices">${[['', 'All'], ['due', 'Unpaid'], ['overdue', 'Overdue'], ['paid', 'Paid'], ['cancelled', 'Cancelled']].map(([k, l]) => h`<button class="pill" data-act="invF" data-f="${k}" aria-pressed="${F === k}">${l}</button>`)}</div><div class="grow"></div>${searchBox('invq', UI.invq, 'invSearch', 'Search invoice, parent or period')}${LIVE_BACKEND ? h`<button class="btn btn-outline btn-sm" data-act="invRefresh">${ic('refresh')}Refresh</button>` : ''}</div>
+  ${tableHTML(['Invoice', 'Parent', 'Period', 'Amount', 'Due', 'Status', ''], list.slice(0, 80).map(i => h`<tr>${td('Invoice', i.id)}${td('Parent', pname(i.parentId))}${td('Period', i.period)}${td('Amount', h`${money(invoiceTotals(i).total)}${(i.refunds || []).length ? h`<br><span class="small muted">refunded ${money(i.refunds.reduce((a, r) => a + r.amount, 0))}</span>` : ''}`)}${td('Due', fmtDate(i.due, 'dmy'))}${td('Status', invChip(i))}${td('', h`<div class="row" style="gap:6px;justify-content:flex-end">${i.status === 'Due' ? h`<button class="btn btn-primary btn-sm" data-act="markPaidManual" data-parent="${i.parentId}" data-id="${i.id}">Mark paid</button><button class="btn btn-outline btn-sm" data-act="invEdit" data-id="${i.id}">Edit</button><button class="btn btn-outline btn-sm" data-act="invCancel" data-id="${i.id}">Cancel</button>` : ''}${['Paid', 'Part refunded'].includes(i.status) ? h`<button class="btn btn-outline btn-sm" data-act="invRefund" data-id="${i.id}">Refund</button>` : ''}</div>`, 'act')}</tr>`), { plain: true, empty: F ? 'No invoices match.' : 'No invoices yet — create this month\u2019s above.' })}`);
 }, AR);
-Forms.billStart = async (f, v) => { const n = Math.round(+v.day); if (!showErrors(f, n >= 1 && n <= 28 ? {} : { day: 'Choose a day from 1 to 28.' })) return; await saveSettings({ billingMonthStart: n }, `Saved. Billing months now start on day ${n}.`); };
+Actions.invF = t => setQuery({ f: t.dataset.f });
 Changes.invSearch = el => { UI.invq = el.value; render({ keepScroll: true }); };
 Actions.invRefresh = async () => { toast('Checking for new invoices…'); await mirrorAllInvoices(me()); render({ keepScroll: true }); toast('Up to date.'); };
 Forms.genInvoices = async (f, v) => {
   const r = await api('invoices', { method: 'POST', body: { generateForPeriod: true, period: v.period, dueDate: v.dueDate, siblingDiscountPct: +v.siblingDiscountPct || 0 } });
-  if (!r.ok) { toast((r.data && r.data.error) || 'Could not generate invoices — please try again.'); return; }
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not create invoices — please try again.'); return; }
   await mirrorAllInvoices(me());
-  toast(`${r.data.created} invoice${r.data.created === 1 ? '' : 's'} generated.`); render({ keepScroll: true });
+  toast(`${plural(r.data.created, 'invoice')} created and emailed${r.data.skipped ? ` · ${plural(r.data.skipped, 'place')} already billed, skipped` : ''}.`); render({ keepScroll: true });
 };
+Forms.billSettings = async (f, v) => {
+  const day = Math.round(+v.day), rel = Math.round(+v.release || 0);
+  if (!showErrors(f, { ...(day >= 1 && day <= 28 ? {} : { day: 'Choose a day from 1 to 28.' }), ...(rel >= 0 && rel <= 60 ? {} : { release: 'Between 0 and 60.' }) })) return;
+  await saveSettings({ billingMonthStart: day, releaseUnpaidDays: rel, autoInvoices: !!v.auto }, 'Billing settings saved.');
+};
+const findInv = id => S.invoices.find(i => i.id === id);
+async function invAction(inv, body, okMsg) {
+  const r = await api('invoices', { method: 'PATCH', body: { parentId: inv.parentId, id: inv.id, ...body } });
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not update — please try again.'); return false; }
+  Object.assign(inv, mapInvoice(r.data.invoice)); save(); closeModal(); toast(okMsg); render({ keepScroll: true }); return true;
+}
+Actions.invEdit = t => {
+  const i = findInv(t.dataset.id);
+  openModal({ title: 'Edit invoice ' + i.id, body: h`<form data-form="invEditGo" data-id="${i.id}" novalidate><div class="form-grid">${fld({ name: 'period', label: 'Period', value: i.period })}${fld({ name: 'due', label: 'Due date', type: 'date', value: i.due })}</div>
+    <fieldset class="fs"><legend>Lines</legend>${i.lines.map((l, n) => h`<div class="form-grid" style="grid-template-columns:1fr 2fr 1fr;margin-bottom:6px">${fld({ name: 'c_' + n, label: 'Child', value: l.child })}${fld({ name: 'd_' + n, label: 'Description', value: l.desc })}${fld({ name: 'a_' + n, label: 'Amount (£)', type: 'number', value: l.amt, attrs: 'step="0.01"' })}</div>`)}<input type="hidden" name="n" value="${i.lines.length}"><p class="hint">Set an amount to 0 to remove a line's charge, or a negative amount for a credit.</p></fieldset>
+    <div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">Save invoice</button></div></form>` });
+};
+Forms.invEditGo = async (f, v) => {
+  const i = findInv(f.dataset.id), lines = Array.from({ length: +v.n }, (_, n) => ({ child: v['c_' + n], desc: v['d_' + n], amount: +v['a_' + n] }));
+  if (lines.some(l => !l.desc || !Number.isFinite(l.amount))) { toast('Each line needs a description and an amount.'); return; }
+  await invAction(i, { action: 'edit', lines, dueDate: v.due, period: v.period }, 'Invoice updated.');
+};
+Actions.invCancel = t => { const i = findInv(t.dataset.id); openModal({ title: 'Cancel invoice ' + i.id, body: h`<p>Cancel this ${money(invoiceTotals(i).total)} invoice? It stays on record as Cancelled and the family no longer needs to pay it.${(i.enrolmentIds || []).length ? ' It\u2019s holding a place — the place stays held until you withdraw or approve it in Enrolments.' : ''}</p><form data-form="invCancelGo" data-id="${i.id}" novalidate>${fld({ name: 'note', label: 'Note (optional)' })}<div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Keep it</button><button class="btn btn-danger" type="submit">Cancel invoice</button></div></form>` }); };
+Forms.invCancelGo = async (f, v) => { await invAction(findInv(f.dataset.id), { action: 'cancel', note: v.note }, 'Invoice cancelled.'); };
+Actions.invRefund = t => { const i = findInv(t.dataset.id), left = invoiceTotals(i).total - (i.refunds || []).reduce((a, r) => a + r.amount, 0); openModal({ title: 'Record a refund', body: h`<p>This records the refund on the invoice. <strong>Return the money itself</strong> in your Stripe dashboard (for card payments) or by bank transfer.</p><form data-form="invRefundGo" data-id="${i.id}" novalidate><div class="form-grid">${fld({ name: 'amount', label: 'Amount (£)', type: 'number', req: 1, value: left, attrs: `min="0.01" max="${left}" step="0.01"` })}${fld({ name: 'note', label: 'Reason', ph: 'e.g. Lesson missed on 3 Dec' })}</div><div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">Record refund</button></div></form>` }); };
+Forms.invRefundGo = async (f, v) => { await invAction(findInv(f.dataset.id), { action: 'refund', amount: +v.amount, note: v.note }, 'Refund recorded.'); };
 Actions.markPaidManual = t => openModal({
-  title: 'Mark this invoice as paid?', body: h`<p>Use this for a payment received outside Stripe — for example bank transfer or cash. This cannot be undone from here.</p>`,
+  title: 'Mark this invoice as paid?', body: h`<p>Use this for a payment received outside Stripe — for example bank transfer or cash. If it's holding a place, the child is enrolled and the family emailed.</p>`,
   foot: h`<button class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" data-act="markPaidManualGo" data-parent="${t.dataset.parent}" data-id="${t.dataset.id}">Mark as paid</button>`
 });
 Actions.markPaidManualGo = async t => {
-  const r = await api('invoices', { method: 'PATCH', body: { parentId: t.dataset.parent, id: t.dataset.id, manual: true } });
+  const r = await api('invoices', { method: 'PATCH', body: { parentId: t.dataset.parent, id: t.dataset.id, action: 'paid' } });
   closeModal();
   if (!r.ok) { toast((r.data && r.data.error) || 'Could not update — please try again.'); return; }
-  // Paying off a first-payment invoice may also activate the enrolment(s) it was
-  // holding as "Awaiting Payment" — refresh both so admin sees the roster update too.
   await Promise.all([mirrorAllInvoices(me()), mirrorEnrolments(me())]);
   toast('Marked as paid.'); render({ keepScroll: true });
 };

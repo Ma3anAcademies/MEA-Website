@@ -17,3 +17,11 @@ export async function setAttendance(classId, date, childId, status) {
   await store().setJSON(key(classId, date, childId), rec);
   return { attendance: rec };
 }
+/** Every lesson (class + date) that has attendance recorded — read from the record names
+    alone, so it's quick. Used to work out pay from attendance (Admin → Teachers → Wages). */
+export async function listAttendanceTaken(fromISO, toISO) {
+  const { blobs } = await store().list({ prefix: "a:" });
+  const seen = new Set();
+  for (const b of blobs) { const [, classId, date] = b.key.split(":"); if ((!fromISO || date >= fromISO) && (!toISO || date <= toISO)) seen.add(classId + "|" + date); }
+  return [...seen].map((x) => { const [classId, date] = x.split("|"); return { classId, date }; });
+}

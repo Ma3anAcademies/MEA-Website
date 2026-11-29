@@ -45,7 +45,7 @@ function classCard(cl, u, year, levelLabel, opts) {
   return h`<article class="ccard acc-${grpOf(co.subject)}"><div class="chips">${levelChip}${co.board ? chip(co.board, 'chip-grey') : ''}${chip(a.label, a.cls, a.icon)}${free ? chip('First lesson free', 'chip-green', 'sparkles') : ''}</div>
   <h3><a href="#/courses/${co.slug}">${mainTitle}</a></h3><div class="small muted">${subLine}</div>
   <div class="meta"><div>${ic('calendar')}<span>${sc.days}</span></div><div>${ic('clock')}<span>${sc.time} (UK time)</span></div><div>${ic('graduation-cap')}<span>${teacherName(cl)}</span></div><div>${ic('laptop')}<span>Live online classes</span></div><div>${ic('layers')}<span>${classWhen(cl)}</span></div></div>
-  <div class="foot">${me() ? h`<div class="fee">${money(classFee(cl))} <small>/ lesson</small></div>` : h`<div class="small muted">Sign in to see prices</div>`}${co.trial ? chip('Trial class available', 'chip-purple', 'sparkles') : ''}</div>
+  <div class="foot">${me() ? h`<div class="fee">${money(classFee(cl))} <small>/ lesson</small></div>` : h`<div class="small muted">Sign in to see prices</div>`}</div>
   <div class="btns"><a class="btn btn-outline btn-sm" href="#/courses/${co.slug}">View Course</a>${selectBtn}${enrolBtn(cl, u, el, a)}</div></article>`;
 }
 
@@ -90,7 +90,7 @@ function stepsFive() {
   return h`<ol class="steps" style="list-style:none;padding:0;margin:0">${st.map(([i, t, d], n) => h`<li class="step"><span class="n">${n + 1}</span><span class="ico c-blue">${ic(i)}</span><h3>${t}</h3><p>${d}</p></li>`)}</ol>`;
 }
 R('/', (p, q, u) => {
-  const boards = new Set(S.courses.map(c => c.board).filter(Boolean)), testis = S.testimonials.filter(x => x.pub), stories = S.stories.filter(x => x.pub);
+  const boards = new Set(S.courses.map(c => c.board).filter(Boolean)), testis = shownTestimonials(), stories = shownStories();
   const levels = Object.values(SYS).reduce((a, s) => a + activeLevels(s.id).length, 0);
   const successItems = raw(testis.map(t => h`<figure class="card quote car-item-lg" style="margin:0"><div class="stars" aria-label="5 out of 5 stars">${[1, 2, 3, 4, 5].map(() => ic('star'))}</div><blockquote style="margin:8px 0 0"><p class="q">“${t.q}”</p></blockquote><figcaption class="by">${t.by}, ${t.role}<small>${t.place}</small></figcaption></figure>`).join('') + stories.map(s => h`<article class="card story car-item-lg"><img src="${IMG[s.img]}" alt="Portrait of ${s.name}" width="120" height="110"><div><div class="chips" style="margin-bottom:6px">${chip(levelName(s.level), 'chip-blue')}${chip(subj(s.subject).name, 'chip-grey')}</div><h3>${s.title}</h3><p class="small muted">${s.summary}</p><a class="strong small" href="#/student-success/${s.slug}">Read ${s.name}’s story ${'→'}</a></div></article>`).join(''));
   return {
@@ -132,7 +132,7 @@ R('/about', (p, q, u) => {
 /* ---------------- COURSES & SUBJECTS ---------------- */
 function courseFilters() {
   const sys = Q.system || S.finder.system || '';
-  return { sys, level: Q.level || '', year: Q.year || '', subject: Q.subject || '', board: Q.board || '', day: Q.day ?? '', trial: Q.trial || '', q: Q.q || '' };
+  return { sys, level: Q.level || '', year: Q.year || '', subject: Q.subject || '', board: Q.board || '', day: Q.day ?? '', q: Q.q || '' };
 }
 R('/courses', (p, q, u) => {
   if (q.system && q.system !== S.finder.system) { S.finder = { system: q.system, year: q.year || '', subject: q.subject || '' }; save(); }
@@ -152,7 +152,6 @@ R('/courses', (p, q, u) => {
     <div class="field"><label for="cf_subject">Subject</label><select class="sel" id="cf_subject" data-on="cf" data-k="subject"><option value="">All subjects</option>${subs.map(s => h`<option value="${s.id}" ${f.subject === s.id ? raw('selected') : ''}>${s.name}</option>`)}</select></div>
     ${boards.length ? h`<div class="field"><label for="cf_board">Exam board</label><select class="sel" id="cf_board" data-on="cf" data-k="board"><option value="">Any board</option>${boards.map(b => h`<option ${f.board === b ? raw('selected') : ''}>${b}</option>`)}</select></div>` : ''}
     <div class="field"><label for="cf_day">Day</label><select class="sel" id="cf_day" data-on="cf" data-k="day"><option value="">Any day</option>${days.map(d => h`<option value="${d}" ${String(f.day) === String(d) ? raw('selected') : ''}>${DAYS[d]}</option>`)}</select></div>
-    <div class="field"><label for="cf_trial">Trial lessons</label><select class="sel" id="cf_trial" data-on="cf" data-k="trial"><option value="">Any</option><option value="1" ${f.trial === '1' ? raw('selected') : ''}>Trial lessons available</option></select></div>
     <div class="field wide"><label for="cf_q">Search</label><input class="inp" id="cf_q" type="search" placeholder="Search by subject or course title" value="${f.q}" data-on="cf" data-k="q"></div>
     <div class="row"><button class="btn btn-outline" type="button" data-act="resetFilters">Reset</button></div></div></div></div>`;
   return {
@@ -169,11 +168,11 @@ R('/courses', (p, q, u) => {
     <section class="sec soft"><div class="wrap"><div class="card row between" style="padding:26px"><div class="feat"><span class="ico c-yellow">${ic('help-circle')}</span><div><h3>Not sure which course is right for your child?</h3><p>Read our short guide, or tell us your child’s year and subject and we will suggest a class.</p></div></div><div class="row">${btn('Level guide', '/resources/choosing-the-right-level', 'btn-outline')}${btn('Contact MEA', '/contact', 'btn-primary')}</div></div></div></section>${stdCTA(u)}`
   };
 });
-Actions.setSys = t => { S.finder = { system: t.dataset.sys, year: '', subject: Q.subject || '' }; save(); setQuery({ system: t.dataset.sys, level: '', year: '', board: '', subject: Q.subject || '', day: '', trial: '', q: '', at: '' }, true); };
+Actions.setSys = t => { S.finder = { system: t.dataset.sys, year: '', subject: Q.subject || '' }; save(); setQuery({ system: t.dataset.sys, level: '', year: '', board: '', subject: Q.subject || '', day: '', q: '', at: '' }, true); };
 Actions.setLevel = t => { const on = (Q.level === t.dataset.level); setQuery({ level: on ? '' : t.dataset.level, year: '', subject: '', board: '', at: '' }); };
 Actions.setYear = t => { const on = (Q.year === t.dataset.year); setQuery({ year: on ? '' : t.dataset.year, level: '', subject: '', board: '', at: '' }); };
 Actions.cfSubjectPick = t => { const on = (Q.subject === t.dataset.subject); setQuery({ subject: on ? '' : t.dataset.subject, board: '', at: '' }); };
-Actions.resetFilters = () => setQuery({ level: '', year: '', subject: '', board: '', day: '', trial: '', q: '', at: '' });
+Actions.resetFilters = () => setQuery({ level: '', year: '', subject: '', board: '', day: '', q: '', at: '' });
 Changes.cf = el => { const k = el.dataset.k, patch = { [k]: el.value, at: '' }; if (k === 'subject') patch.board = ''; setQuery(patch); };
 Changes.cfYL = el => { const v = el.value; setQuery(v.startsWith('L:') ? { level: v.slice(2), year: '', subject: '', board: '', at: '' } : { year: v, level: '', subject: '', board: '', at: '' }); };
 
@@ -222,7 +221,7 @@ R('/courses/:slug', (p, q, u) => {
         ${co.board ? h`<h2>Exam board${co.tier ? ' and tier' : ''}</h2><p>${co.board}${co.tier ? ' – ' + co.tier : ''}. Lessons follow the ${co.board} specification.</p>` : ''}
         <h2>Course duration</h2><p>${primary.term ? primary.term + ': ' : ''}${fmtDate(primary.startDate, 'dmy')} to ${fmtDate(primary.endDate, 'dmy')}.</p>
         <h2>What students need</h2><p>${co.needs}</p>
-        <h2>Fee and payment</h2>${!u ? h`<p>Prices are shown once you <a href="#/account/sign-in">sign in</a> or <a href="#/account/create">create a free account</a>.${co.trial ? ' A trial class is available for this course.' : ''}</p>` : h`<p>${money(classFee(primary))} per lesson. Choose to pay monthly (${money(periodTotal(primary, 'month').total)} for ${periodTotal(primary, 'month').lessons} lesson${periodTotal(primary, 'month').lessons === 1 ? '' : 's'}) or termly (${money(periodTotal(primary, 'term').total)} for ${periodTotal(primary, 'term').lessons} lesson${periodTotal(primary, 'term').lessons === 1 ? '' : 's'} left this term) when you enrol. Cancel or pause with notice – see our <a href="#/terms">terms</a>.${co.trial ? ' A trial class is available for this course.' : ''}</p>`}
+        <h2>Fee and payment</h2>${!u ? h`<p>Prices are shown once you <a href="#/account/sign-in">sign in</a> or <a href="#/account/create">create a free account</a>.</p>` : h`<p>${money(classFee(primary))} per lesson. Choose to pay monthly (${money(periodTotal(primary, 'month').total)} for ${periodTotal(primary, 'month').lessons} lesson${periodTotal(primary, 'month').lessons === 1 ? '' : 's'}) or termly (${money(periodTotal(primary, 'term').total)} for ${periodTotal(primary, 'term').lessons} lesson${periodTotal(primary, 'term').lessons === 1 ? '' : 's'} left this term) when you enrol. Cancel or pause with notice – see our <a href="#/terms">terms</a>.</p>`}
         ${!t.missing ? h`<h2>Your teacher</h2><p>${t.name}${t.publish && t.qual ? ' · ' + t.qual : ''}</p>` : ''}
         <h2>First lesson free</h2><p>Your child's first lesson with each teacher is free — it comes off your first invoice automatically.</p>
       </div>

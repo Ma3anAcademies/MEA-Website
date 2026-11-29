@@ -2,7 +2,7 @@
 /* =====================================================================
    MEA – starting state (course catalogue fallback; no sample accounts).
    ===================================================================== */
-const SEED_V = 6;
+const SEED_V = 7;
 function termInfo(T) {
   const start = isoAdd(mondayOf(T), -14);
   const mid = +isoAdd(start, 28).slice(5, 7);
@@ -44,7 +44,7 @@ function buildSeed() {
   const S = {
     v: SEED_V, seedDate: T, session: null, term, users: [], children: [], courses: [], classes: [], enrolments: [], resources: [], homework: [], submissions: [],
     attendance: [], assessments: [], announcements: [], notifications: [], threads: [], invoices: [], faqs: [], enquiries: [], o2o: [],
-    stories: STORIES.map(x => ({ ...x, pub: true })), testimonials: TESTIMONIALS.map(x => ({ ...x, pub: true })),
+    stories: STORIES.map(x => ({ ...x, pub: true })), testimonials: [], storiesShown: false, legal: {},
     off: { levels: [], subjects: [] }, siteNotice: `${term.season} term classes are open for enrolment. Places are limited in some classes.`, finder: { system: '', year: '', subject: '' },
     /* Editable in Admin → Setup & Integrations → Site Details. Starts as a copy of the SITE
        defaults in core.js so nothing changes until an admin actually saves an edit. */
@@ -74,6 +74,7 @@ function purgeDemo(S) {
   (S.classes || []).forEach(c => { if (c.teacherId && !ids.has(c.teacherId)) c.teacherId = ''; });
   if (S.session && !ids.has(S.session)) S.session = null;
   if (!S.o2o) S.o2o = [];
+  S.testimonials = (S.testimonials || []).filter(t => t.id);   // the bundled samples had no id
   S.v = SEED_V;
   return S;
 }

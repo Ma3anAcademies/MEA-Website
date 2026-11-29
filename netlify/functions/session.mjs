@@ -2,6 +2,7 @@ import { readToken } from "./_lib/auth.mjs";
 import { getParent } from "./_lib/parents.mjs";
 import { getTeacher } from "./_lib/teachers.mjs";
 import { getModerator } from "./_lib/moderators.mjs";
+import { teacherView } from "./_lib/teacher-view.mjs";
 import { emailConfigured } from "./_lib/email.mjs";
 import { stripeConfigured } from "./_lib/stripe.mjs";
 import { json } from "./_lib/http.mjs";
@@ -23,7 +24,7 @@ export default async (req) => {
   if (payload.role === "teacher") {
     const teacher = await getTeacher(payload.id);
     if (!teacher || teacher.epoch !== payload.epoch) return json({ user: null, emailConfigured: emailOn, paymentsConfigured: paymentsOn });
-    return json({ user: { role: "teacher", id: teacher.id, name: teacher.name, email: teacher.email, subjects: teacher.subjects, levels: teacher.levels, boards: teacher.boards, qual: teacher.qual, bio: teacher.bio, publish: teacher.publish }, emailConfigured: emailOn, paymentsConfigured: paymentsOn });
+    return json({ user: await teacherView(teacher), emailConfigured: emailOn, paymentsConfigured: paymentsOn });
   }
   const account = await getParent(payload.id);
   if (!account || account.epoch !== payload.epoch) return json({ user: null, emailConfigured: emailOn, paymentsConfigured: paymentsOn });

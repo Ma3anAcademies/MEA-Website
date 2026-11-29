@@ -749,3 +749,13 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px}
 .free-banner svg{width:24px;height:24px;flex:none;color:var(--green);margin-top:2px}
 .free-banner strong{display:block;font-size:1.05rem;color:var(--green)}
 .free-txt{color:var(--green)}
+
+/* Printing an invoice or receipt: just the invoice, no menus or buttons. */
+.print-only { display: none; }
+@media print {
+  .side, .tb, .hdr, .ftr, footer, .no-print, .chat-fab, #chat, .toast, nav, .tabs, .btn { display: none !important; }
+  .print-only { display: block !important; }
+  body, main, .main, .content { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+  .panel.print-area { box-shadow: none !important; border: 0 !important; max-width: none !important; }
+  a[href^="#/my-mea/payments"] { display: none !important; }
+}

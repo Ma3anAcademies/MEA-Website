@@ -51,21 +51,24 @@ R('/my-mea/progress/:childId', (p, q, u) => {
 R('/my-mea/payments/invoices/:id', (p, q, u) => {
   const inv = S.invoices.find(i => i.id === p.id && i.parentId === u.id); if (!inv) return notFoundView();
   const t = invoiceTotals(inv);
-  const canPay = LIVE_BACKEND && PAYMENTS_CONFIGURED && inv.live && inv.status !== 'Paid';
+  const canPay = LIVE_BACKEND && PAYMENTS_CONFIGURED && inv.live && inv.status === 'Due', refunded = (inv.refunds || []).reduce((a, r) => a + r.amount, 0), late = inv.status === 'Due' && inv.due < todayISO(), wasPaid = ['Paid', 'Part refunded', 'Refunded'].includes(inv.status);
   return {
-    title: inv.id, shell: 'parent', ptitle: 'Invoice ' + inv.id, psub: inv.period, body: h`<p><a href="#/my-mea/payments">← Back to Payments</a></p>${q.paid ? h`<div class="alert alert-info" style="margin-bottom:16px">${ic('clock')}<span>Payment received by Stripe — updating your invoice, this can take a few seconds…</span></div>` : ''}<div class="panel" style="max-width:760px"><div class="row between"><div><strong>${inv.period}</strong><div class="small muted">Issued ${fmtDate(inv.issued, 'dmy')} · Due ${fmtDate(inv.due, 'dmy')}</div></div>${statusChip(inv.status)}</div>
+    title: inv.id, shell: 'parent', ptitle: 'Invoice ' + inv.id, psub: inv.period, body: h`<p><a href="#/my-mea/payments">← Back to Payments</a></p>${q.paid ? h`<div class="alert alert-info" style="margin-bottom:16px">${ic('clock')}<span>Payment received by Stripe — updating your invoice, this can take a few seconds…</span></div>` : ''}<div class="panel print-area" style="max-width:760px"><div class="print-only" style="margin-bottom:14px"><strong style="font-size:1.2rem">${SITE.legalName || SITE.name || 'Ma3an Education Academies'}</strong><div class="small">${wasPaid ? 'Receipt' : 'Invoice'} ${inv.id}${SITE.email ? ' · ' + SITE.email : ''}</div><div class="small">Billed to ${u.name} (${u.email})</div></div><div class="row between"><div><strong>${inv.period}</strong><div class="small muted">Issued ${fmtDate(inv.issued, 'dmy')} · Due ${fmtDate(inv.due, 'dmy')}</div></div>${late ? statusChip('Overdue') : statusChip(inv.status)}</div>
     ${tableHTML(['Child', 'Course', 'Amount'], inv.lines.map(l => h`<tr>${td('Child', l.child)}${td('Course', l.desc)}${td('Amount', money(l.amt))}</tr>`), { plain: true })}
-    <dl class="kv" style="margin-top:16px;justify-content:end"><dt>Subtotal</dt><dd>${money(t.sub)}</dd>${t.disc ? h`<dt>Sibling discount (${inv.discountPct}%)</dt><dd>−${money(t.disc)}</dd>` : ''}<dt><strong>Total</strong></dt><dd><strong>${money(t.total)}</strong></dd></dl>
-    ${inv.status === 'Paid' ? h`<p class="alert alert-ok" style="margin-top:16px">${ic('check-circle')}<span>Paid on ${fmtDate(inv.paidOn, 'dmy')}. Thank you.</span></p>`
+    <dl class="kv" style="margin-top:16px;justify-content:end"><dt>Subtotal</dt><dd>${money(t.sub)}</dd>${t.disc ? h`<dt>Sibling discount (${inv.discountPct}%)</dt><dd>−${money(t.disc)}</dd>` : ''}<dt><strong>Total</strong></dt><dd><strong>${money(t.total)}</strong></dd>${refunded ? h`<dt>Refunded</dt><dd>−${money(refunded)}</dd>` : ''}</dl>
+    ${inv.note ? h`<p class="small muted">${inv.note}</p>` : ''}
+    ${inv.status === 'Cancelled' ? h`<p class="alert alert-info" style="margin-top:16px">${ic('x')}<span>This invoice was cancelled${inv.cancelledOn ? ' on ' + fmtDate(inv.cancelledOn, 'dmy') : ''}. Nothing is owed on it.</span></p>`
+      : wasPaid ? h`<p class="alert alert-ok" style="margin-top:16px">${ic('check-circle')}<span>Paid${inv.paidOn ? ' on ' + fmtDate(inv.paidOn, 'dmy') : ''}. Thank you.${refunded ? ` ${money(refunded)} has been refunded${(inv.refunds || []).length ? ' (' + inv.refunds.map(r => fmtDate(r.date, 'dmy')).join(', ') + ')' : ''}.` : ''}</span></p>`
       : canPay ? h`<button class="btn btn-pink" style="margin-top:16px" data-act="payInvoice" data-id="${inv.id}">${ic('credit-card')}Pay ${money(t.total)} now</button><p class="small muted" style="margin-top:8px">${ic('lock')} Handled entirely by Stripe — your card details never reach this site.</p>`
       : h`<div class="alert alert-info" style="margin-top:16px">${ic('info')}<span>Online payment is not available yet. Please use the payment instructions sent with your confirmation, or contact support.</span></div>`}
-    <div class="row" style="margin-top:14px">${btn('Payment help', '/my-mea/support?topic=payments', 'btn-outline')}</div></div>`,
+    <div class="row no-print" style="margin-top:14px">${inv.status !== 'Cancelled' ? h`<button class="btn btn-outline" data-act="printInvoice">${ic('printer')}${wasPaid ? 'Print / save receipt' : 'Print / save invoice'}</button>` : ''}${btn('Payment help', '/my-mea/support?topic=payments', 'btn-outline')}</div></div>`,
     // Paying this invoice may also activate an enrolment that was held as
     // "Awaiting Payment" — refresh both so the roster/Learning Hub access updates
     // without needing a full page reload.
     after() { if (LIVE_BACKEND && inv.live) { liveRefresh(mirrorMyInvoices()); liveRefresh(mirrorEnrolments(u)); } }
   };
 }, PR);
+Actions.printInvoice = () => window.print();
 Actions.payInvoice = async t => {
   const btnEl = t; btnEl.disabled = true; btnEl.textContent = 'Redirecting to Stripe…';
   const r = await api('checkout', { method: 'POST', body: { invoiceId: t.dataset.id } });
@@ -73,12 +76,13 @@ Actions.payInvoice = async t => {
   window.location.href = r.data.url;
 };
 R('/my-mea/payments', (p, q, u) => {
-  const inv = S.invoices.filter(i => i.parentId === u.id).sort((a, b) => b.due.localeCompare(a.due)), due = inv.filter(i => i.status === 'Due'), paid = inv.filter(i => i.status === 'Paid');
+  const inv = S.invoices.filter(i => i.parentId === u.id).sort((a, b) => b.due.localeCompare(a.due)), due = inv.filter(i => i.status === 'Due'), paid = inv.filter(i => ['Paid', 'Part refunded', 'Refunded'].includes(i.status)), over = due.filter(i => i.due < todayISO());
   const owed = due.reduce((a, i) => a + invoiceTotals(i).total, 0), sum = (icon, col, lab, val, sm) => h`<div class="sum"><span class="ico c-${col}">${ic(icon)}</span><div><div class="lab">${lab}</div><div class="val">${val}</div><div class="sm">${sm}</div></div></div>`;
   return {
     title: 'Payments', shell: 'parent', ptitle: 'Payments', psub: 'Your account, invoices and payment history', body: h`
     <div class="sumcards">${sum('credit-card', 'yellow', 'Amount due', money(owed), due[0] ? 'Next due ' + fmtDate(due[0].due, 'dmy') : 'Nothing due')}${sum('check-circle', 'green', 'Paid invoices', String(paid.length), paid[0] ? 'Latest: ' + paid[0].period : '')}</div>
-    <section class="panel" aria-labelledby="iv"><h2 id="iv"><span class="l">${ic('file-text')}Invoices</span></h2>${tableHTML(['Invoice', 'Period', 'Amount', 'Due', 'Status', ''], inv.map(i => h`<tr>${td('Invoice', i.id)}${td('Period', i.period)}${td('Amount', money(invoiceTotals(i).total))}${td('Due', fmtDate(i.due, 'dmy'))}${td('Status', statusChip(i.status))}${td('', h`<a class="btn btn-outline btn-sm" href="#/my-mea/payments/invoices/${i.id}">View Invoice</a>`, 'act')}</tr>`), { plain: true, empty: 'No invoices yet.' })}</section>
+    ${over.length ? h`<div class="alert alert-warn" style="margin-bottom:16px">${ic('alert-triangle')}<span><strong>${plural(over.length, 'invoice')} overdue.</strong> Please pay as soon as you can, or <a href="#/my-mea/support?topic=payments">contact us</a> if something's wrong.</span></div>` : ''}
+    <section class="panel" aria-labelledby="iv"><h2 id="iv"><span class="l">${ic('file-text')}Invoices</span></h2>${tableHTML(['Invoice', 'Period', 'Amount', 'Due', 'Status', ''], inv.map(i => h`<tr>${td('Invoice', i.id)}${td('Period', i.period)}${td('Amount', money(invoiceTotals(i).total))}${td('Due', fmtDate(i.due, 'dmy'))}${td('Status', i.status === 'Due' && i.due < todayISO() ? statusChip('Overdue') : statusChip(i.status))}${td('', h`<a class="btn btn-outline btn-sm" href="#/my-mea/payments/invoices/${i.id}">${i.status === 'Due' ? 'View & pay' : 'View'}</a>`, 'act')}</tr>`), { plain: true, empty: 'No invoices yet.' })}</section>
     ${LIVE_BACKEND && PAYMENTS_CONFIGURED
       ? h`<div class="alert alert-ok" style="margin-top:20px">${ic('check-circle')}<span>Online card payment is available — open a "Due" invoice and pay securely with Stripe.</span></div>`
       : h`<div class="alert alert-info" style="margin-top:20px">${ic('info')}<span>Online card payment isn't connected on this site yet. Until then, pay using the instructions sent with your enrolment confirmation, or <a href="#/my-mea/support?topic=payments">contact support</a>.</span></div>`}`,
@@ -90,16 +94,24 @@ R('/my-mea/payments', (p, q, u) => {
 /* Who wrote a message: the MEA team's replies come from the shared "admin" inbox, which a
    parent's browser has no account record for — never assume the sender is known locally. */
 function senderName(id, viewer) { if (id === 'admin' || id === 'u_admin') return 'MEA Support Team'; if (viewer && id === viewer.id) return viewer.name; return (userById(id) || { name: 'MEA' }).name; }
-function partyName(t, viewer) { return viewer.role === 'parent' ? (t.staffId === 'admin' ? 'MEA Support Team' : (userById(t.staffId) || { name: 'MEA' }).name) : (userById(t.parentId) || { name: 'Parent' }).name; }
+/* A conversation has a "parent" side (a parent, or a teacher writing to the MEA team) and a
+   "staff" side (a teacher, or the shared MEA inbox "admin"). threadSide says which side the
+   viewer is on; partyName names whoever is on the other side. */
+const threadSide = (t, u) => t.parentId === u.id ? 'parent' : (t.staffId === u.id || (u.role === 'admin' && t.staffId === 'admin')) ? 'staff' : null;
+const unreadFor = (t, u) => threadSide(t, u) === 'parent' ? t.unreadParent : t.unreadStaff;
+function partyName(t, viewer) {
+  const other = threadSide(t, viewer) === 'parent' ? t.staffId : t.parentId;
+  if (other === 'admin') return 'MEA Support Team';
+  const x = userById(other); return x ? x.name + (x.role === 'teacher' && viewer.role !== 'parent' ? ' (teacher)' : '') : viewer.role === 'parent' ? 'MEA' : 'Parent';
+}
 function msgTime(at) { const d = at.slice(0, 10); return `${relDay(d)} ${fmtTime(at.slice(11, 16))}`; }
 function messagesPane(u, threads, active, base, newHref) {
-  const staff = u.role !== 'parent';
-  return h`<div class="msgs ${active ? 'has-conv' : ''}"><div class="lst"><div style="padding:12px">${newHref ? h`<a class="btn btn-pink btn-block btn-sm" href="#${newHref}">${ic('plus')}New Message</a>` : ''}</div>${threads.length ? threads.map(t => { const last = t.messages[t.messages.length - 1], un = staff ? t.unreadStaff : t.unreadParent; return h`<a class="th" href="#${base}/${t.id}" ${active && active.id === t.id ? raw('aria-current="true"') : ''} style="text-decoration:none;color:inherit"><b><span>${partyName(t, u)}</span><span class="small muted" style="font-weight:400">${un ? h`<span class="chip chip-pink">New</span>` : ''}</span></b><div class="small strong">${t.subject}</div><span>${last ? last.text : ''}</span></a>`; }) : raw('<p class="muted" style="padding:16px">No messages yet.</p>')}</div>
+  return h`<div class="msgs ${active ? 'has-conv' : ''}"><div class="lst"><div style="padding:12px">${newHref ? h`<a class="btn btn-pink btn-block btn-sm" href="#${newHref}">${ic('plus')}New Message</a>` : ''}</div>${threads.length ? threads.map(t => { const last = t.messages[t.messages.length - 1], un = unreadFor(t, u); return h`<a class="th" href="#${base}/${t.id}" ${active && active.id === t.id ? raw('aria-current="true"') : ''} style="text-decoration:none;color:inherit"><b><span>${partyName(t, u)}</span><span class="small muted" style="font-weight:400">${un ? h`<span class="chip chip-pink">New</span>` : ''}</span></b><div class="small strong">${t.subject}</div><span>${last ? last.text : ''}</span></a>`; }) : raw('<p class="muted" style="padding:16px">No messages yet.</p>')}</div>
     <div class="conv">${active ? h`<div class="hd"><a class="small" href="#${base}" style="display:block">← All messages</a>${active.subject} <span class="muted small" style="font-weight:400">· ${partyName(active, u)}</span></div><div class="bd">${active.messages.map(m => h`<div class="bub ${m.from === u.id ? 'me' : ''}">${m.text}<small>${senderName(m.from, u)} · ${msgTime(m.at)}</small></div>`)}</div><form data-form="reply" data-id="${active.id}" novalidate><label class="sr" for="f_reply">Reply</label><input class="inp" id="f_reply" name="reply" placeholder="Write a reply…" autocomplete="off"><button class="btn btn-primary" type="submit">${ic('send')}Send</button></form>` : h`<div class="bd" style="align-items:center;justify-content:center;color:var(--muted)">Select a conversation</div>`}</div></div>
     <p class="form-note" style="margin-top:12px">${ic('shield-check')} Messages are between parents and MEA staff or assigned teachers only. Teachers’ personal contact details are never shown.</p>`;
 }
 function nowStamp() { const n = ukNow(); return `${n.date}T${String(Math.floor(n.min / 60)).padStart(2, '0')}:${String(n.min % 60).padStart(2, '0')}`; }
-function openThread(u, id) { const t = S.threads.find(x => x.id === id); if (!t) return null; if (u.role === 'parent' ? t.parentId !== u.id : t.staffId !== u.id) return null; if (u.role === 'parent') t.unreadParent = false; else t.unreadStaff = false; save(); return t; }
+function openThread(u, id) { const t = S.threads.find(x => x.id === id); if (!t) return null; const side = threadSide(t, u); if (!side) return null; if (side === 'parent') t.unreadParent = false; else t.unreadStaff = false; save(); return t; }
 R('/my-mea/messages/new', (p, q, u) => {
   const en = q.enrolment ? myEnrol(u, q.enrolment) : null, cls = activeEnrolsOf(u).map(e => classById(e.classId)), tids = [...new Set(cls.map(c => c.teacherId))].filter(t => t && userById(t));
   const adminId = 'admin';
@@ -125,8 +137,37 @@ Forms.reply = async (f, v) => {
     const r = await api('messages', { method: 'POST', body: { threadId: t.id, message: v.reply } });
     if (!r.ok) { toast((r.data && r.data.error) || 'Could not send — please try again.'); return; }
   }
-  t.messages.push({ from: u.id, text: v.reply, at: nowStamp() }); if (u.role === 'parent') t.unreadStaff = true; else t.unreadParent = true; save(); render({ keepScroll: true });
+  t.messages.push({ from: u.id, text: v.reply, at: nowStamp() }); if (threadSide(t, u) === 'parent') t.unreadStaff = true; else t.unreadParent = true; save(); render({ keepScroll: true });
 };
+/* Teachers and admin starting a conversation. Teachers: a family in one of their classes,
+   or the MEA team. Admin: any parent or teacher. */
+function staffNewMessage(kind) {
+  return (p, q, u) => {
+    let opts;
+    if (kind === 'teacher') {
+      const fams = new Map(); myClasses(u).forEach(cl => S.enrolments.filter(e => e.classId === cl.id && e.status === 'Active').forEach(e => { const k = childById(e.childId); if (k && k.parentId) fams.set(k.parentId, (fams.get(k.parentId) ? fams.get(k.parentId) + ', ' : '') + k.first); }));
+      opts = [['admin', 'MEA Support Team'], ...[...fams].map(([pid, kids]) => [pid, `Parent of ${kids}`])];
+    } else opts = [...S.users.filter(x => x.role === 'parent' && x.live).sort((a, b) => a.name.localeCompare(b.name)).map(x => [x.id, `${x.name} (parent)`]), ...S.users.filter(x => x.role === 'teacher' && x.live).sort((a, b) => a.name.localeCompare(b.name)).map(x => [x.id, `${x.name} (teacher)`])];
+    const base = kind === 'teacher' ? '/teacher/messages' : '/admin/support?tab=messages';
+    return { title: 'New message', shell: kind, ptitle: 'New message', picon: 'message-square', psub: kind === 'teacher' ? 'Message a family in your classes, or the MEA team' : 'Message any parent or teacher', body: h`<div class="panel" style="max-width:720px"><form data-form="staffNewMsg" data-kind="${kind}" novalidate><div class="stack">
+      ${fld({ name: 'to', label: 'To', type: 'select', req: 1, value: q.to || '', ph: 'Choose who to message', options: opts })}${fld({ name: 'subject', label: 'Subject', req: 1 })}${fld({ name: 'message', label: 'Message', type: 'textarea', req: 1 })}</div>
+      <div class="row" style="margin-top:18px"><button class="btn btn-primary" type="submit">${ic('send')}Send message</button><a class="btn btn-outline" href="#${base}">Cancel</a></div></form>${kind === 'teacher' ? h`<p class="form-note" style="margin-top:12px">${ic('shield-check')} Messages go through MEA, never to personal contact details, and the MEA team can see them for safeguarding.</p>` : ''}</div>` };
+  };
+}
+Forms.staffNewMsg = async (f, v) => {
+  const u = me(), kind = f.dataset.kind, e = {}; if (!v.to) e.to = 'Choose who to message.'; if (!v.subject) e.subject = 'Enter a subject.'; if (!v.message) e.message = 'Write your message.'; if (!showErrors(f, e)) return;
+  const target = userById(v.to), body = { subject: v.subject, message: v.message };
+  if (kind === 'teacher') { if (v.to === 'admin') body.toAdmin = true; else body.parentId = v.to; }
+  else if (target && target.role === 'teacher') body.teacherId = v.to; else body.parentId = v.to;
+  if (!LIVE_BACKEND) { toast('Connect the live backend to send messages.'); return; }
+  const r = await api('messages', { method: 'POST', body });
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not send — please try again.'); return; }
+  const th = r.data.thread;
+  S.threads.push({ id: th.id, parentId: th.parentId, staffId: th.staffId, subject: th.subject, childId: '', classId: '', unreadParent: th.unreadParent, unreadStaff: th.unreadStaff, messages: [{ from: u.id, text: v.message, at: nowStamp() }], live: true });
+  save(); toast('Message sent.'); go(kind === 'teacher' ? '/teacher/messages/' + th.id : '/admin/support/' + th.id);
+};
+R('/teacher/message-new', staffNewMessage('teacher'), { role: ['teacher'] });
+R('/admin/message-new', staffNewMessage('admin'), { role: ['admin'] });
 function parentMessages(p, q, u) {
   const list = myThreads(u), active = p.id ? openThread(u, p.id) : (window.innerWidth > 820 && list[0] ? openThread(u, list[0].id) : null);
   return { title: 'Messages', shell: 'parent', ptitle: 'Messages', psub: 'Secure messages with MEA staff and your child’s teachers', body: messagesPane(u, list, active, '/my-mea/messages', '/my-mea/messages/new'),

@@ -3,7 +3,12 @@ import { getClass } from "./_lib/classes.mjs";
 import { listResourcesForClass, addResource } from "./_lib/resources.mjs";
 import { listChildren } from "./_lib/children.mjs";
 import { listEnrolments } from "./_lib/enrolments.mjs";
+import { getCourse } from "./_lib/courses.mjs";
+import { notifyClassParents } from "./_lib/notifications.mjs";
 import { json, err } from "./_lib/http.mjs";
+
+async function classTitle(classId) { const cls = await getClass(classId); const co = cls ? await getCourse(cls.courseId) : null; return co ? co.title : "your class"; }
+
 
 async function parentCanSeeClass(parentId, classId) {
   const kidIds = new Set((await listChildren(parentId)).map((k) => k.id));
@@ -38,6 +43,7 @@ export default async (req) => {
     }
     const { resource, error } = await addResource(body.classId, body);
     if (error) return err(400, error);
+    await notifyClassParents(body.classId, { type: "Classes", text: `New lesson resource: ${resource.title} (${await classTitle(body.classId)}).`, route: "/my-mea/learning/resource/" + resource.id });
     return json({ resource });
   }
   return err(405, "Method not allowed.");

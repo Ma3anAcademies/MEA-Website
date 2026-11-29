@@ -40,6 +40,7 @@ function mirrorSignedInUser(u) {
   const extra = u.role === 'teacher' ? { subjects: u.subjects || '', levels: u.levels || '', boards: u.boards || '', qual: u.qual || '', bio: u.bio || '', publish: !!u.publish } : {};
   // Moderators sign in as admin, limited to the areas in `perms` (the main admin has no limits).
   if (u.role === 'admin') { extra.mod = !!u.mod; extra.perms = u.mod ? (u.perms || []) : null; }
+  if (u.role === 'teacher') { extra.availability = u.availability || []; extra.hourlyRate = u.hourlyRate; }
   if (!local) { local = { id: u.id, role: u.role, name: u.name, email: u.email || '', phone: u.phone || '', verified: true, notify: { email: true, messages: true, reminders: true, announcements: true }, created: todayISO(), live: true, ...extra }; S.users.push(local); }
   else Object.assign(local, { name: u.name, email: u.email || local.email, phone: u.phone || local.phone, live: true, ...extra });
   S.session = local.id; save();
@@ -83,7 +84,7 @@ async function mirrorPricing() {
   const r = await api('pricing');
   if (!r.ok || !r.data.pricing) return;
   const p = r.data.pricing, patch = { levelPrices: p.levelPrices || {} };
-  ['multiCourseLessons', 'multiCourseDiscount', 'siblingDiscount', 'o2oSlots', 'lessonLength', 'minStudents', 'billingMonthStart', 'wageMonthStart'].forEach(k => { if (p[k] != null) patch[k] = p[k]; });
+  ['multiCourseLessons', 'multiCourseDiscount', 'siblingDiscount', 'o2oSlots', 'lessonLength', 'minStudents', 'billingMonthStart', 'wageMonthStart', 'holidays', 'autoInvoices', 'releaseUnpaidDays', 'teachersSeePay', 'wagesFrom'].forEach(k => { if (p[k] != null) patch[k] = p[k]; });
   S.settings = { ...S.settings, ...patch }; applySiteSettings(); save();
 }
 /** One-to-one lesson requests: a parent's own, or all of them for admin. */
@@ -121,7 +122,7 @@ async function mirrorEnrolments(user) {
   if (user && (user.role === 'parent' || user.role === 'admin')) await mirrorO2O();
   const r = await api('enrolments');
   if (!r.ok) return;
-  S.enrolments = mergeLive(S.enrolments, r.data.enrolments, e => ({ id: e.id, childId: e.childId, classId: e.classId, status: e.status, billingPeriod: e.billingPeriod, customLessons: e.customLessons, customUntil: e.customUntil, bundleDiscountPct: e.bundleDiscountPct, created: new Date(e.created).toISOString().slice(0, 10), live: true }));
+  S.enrolments = mergeLive(S.enrolments, r.data.enrolments, e => ({ id: e.id, childId: e.childId, classId: e.classId, status: e.status, billingPeriod: e.billingPeriod, customLessons: e.customLessons, customUntil: e.customUntil, bundleDiscountPct: e.bundleDiscountPct, leaveOn: e.leaveOn || '', pause: e.pause || null, moveRequest: e.moveRequest || null, freeLessonApplied: !!e.freeLessonApplied, created: new Date(e.created).toISOString().slice(0, 10), live: true }));
   save();
 }
 
@@ -159,16 +160,51 @@ async function mirrorDirectory(user) {
   const realP = new Set(r.data.parents.map(p => p.id));
   S.users = S.users.filter(x => x.role !== 'parent' || !x.live || realP.has(x.id));
   S.users = mergeAdditive(S.users, r.data.parents, p => ({ id: p.id, role: 'parent', name: p.name, email: p.email || '', phone: p.phone || '', verified: true, notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(p.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
-  S.users = mergeAdditive(S.users, r.data.teachers || [], t => ({ id: t.id, role: 'teacher', name: t.name, email: t.email || '', subjects: t.subjects || '', levels: t.levels || '', qual: t.qual || '', bio: t.bio || '', publish: !!t.publish, ...(t.hourlyRate != null ? { hourlyRate: +t.hourlyRate || 0 } : {}), notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(t.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
+  S.users = mergeAdditive(S.users, r.data.teachers || [], t => ({ id: t.id, role: 'teacher', name: t.name, email: t.email || '', subjects: t.subjects || '', levels: t.levels || '', qual: t.qual || '', bio: t.bio || '', publish: !!t.publish, availability: t.availability || [], ...(t.hourlyRate != null ? { hourlyRate: +t.hourlyRate || 0 } : {}), notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(t.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
   S.children = mergeLive(S.children, r.data.children, c => ({ id: c.id, parentId: c.parentId, first: c.first, last: c.last, sys: c.sys, stage: c.stage, dob: c.dob || '', school: c.school || '', status: c.status || 'Active', live: true }));
+  save();
+}
+
+/** Website content admin edits (contact details, notice, FAQs, testimonials, policies,
+    levels/subjects offered) — the same for every visitor. The first time the main admin
+    signs in after this was added, anything they had saved only in their own browser is
+    copied up so it isn't lost. */
+async function syncSite(user) {
+  const r = await api('site'); if (!r.ok) return;
+  let site = r.data.site || {};
+  if (user && user.role === 'admin' && !user.mod && !site.details && S.settings) {
+    const st = S.settings, push = { details: { name: st.name, tagline: st.tagline, phone: st.phone, phoneHref: st.phoneHref, email: st.email, whatsapp: st.whatsapp, hours: st.hours, social: st.social || {} }, notice: S.siteNotice || '', off: S.off || { levels: [], subjects: [] }, faqs: S.faqs || [] };
+    const w = await api('site', { method: 'PATCH', body: push }); if (w.ok) site = w.data.site;
+  }
+  if (site.details) { S.settings = { ...S.settings, ...site.details }; applySiteSettings(); }
+  if (site.notice !== undefined) S.siteNotice = site.notice;
+  if (site.off) S.off = { levels: site.off.levels || [], subjects: site.off.subjects || [] };
+  if (Array.isArray(site.faqs) && site.faqs.length) S.faqs = site.faqs;
+  S.testimonials = (site.testimonials || []).map(t => ({ ...t }));
+  S.storiesShown = !!site.storiesShown;
+  S.legal = site.legal || {};
+  save();
+}
+/** Parent: the notifications bell, from the server (so it works on every device). */
+async function mirrorNotifications(user) {
+  if (!user || user.role !== 'parent') return;
+  const r = await api('notifications'); if (!r.ok) return;
+  S.notifications = S.notifications.filter(n => n.parentId !== user.id).concat(r.data.notifications.map(n => ({ ...n, live: true })));
+  save();
+}
+/** Announcements for whoever is signed in (site-wide, staff, and their classes). */
+async function mirrorAnnouncements(user) {
+  if (!user) return;
+  const r = await api('announcements'); if (!r.ok) return;
+  S.announcements = r.data.announcements.map(a => ({ id: a.id, scope: a.scope, classId: a.classId, title: a.title, body: a.body, date: a.date, by: a.by, byName: a.byName, live: true }));
   save();
 }
 
 /** Everything a signed-in account needs, fetched at the same time rather than one
     request after another (sign-in used to wait for about ten requests in a row). */
 async function syncForUser(user) {
-  const tasks = [syncCatalog(user), mirrorEnrolments(user)];
-  if (user.role === 'parent') tasks.push(mirrorChildrenFromServer(user.id), mirrorMyInvoices());
+  const tasks = [syncCatalog(user), mirrorEnrolments(user), syncSite(user), mirrorAnnouncements(user)];
+  if (user.role === 'parent') tasks.push(mirrorChildrenFromServer(user.id), mirrorMyInvoices(), mirrorNotifications(user));
   if (user.role === 'teacher') tasks.push(mirrorMyStudents());
   if (user.role === 'admin') tasks.push(mirrorEnquiries(user), mirrorDirectory(user), mirrorAllInvoices(user));
   await Promise.all(tasks);
@@ -232,6 +268,7 @@ async function mirrorSubmissionsForHomework(classId, homeworkId) {
 async function mirrorMyThreads(user) {
   const r = await api('messages');
   if (!r.ok) return;
+  if (user && user.role === 'admin') S.threads = S.threads.filter(t => !t.audit);
   S.threads = mergeLive(S.threads, r.data.threads, t => ({ id: t.id, parentId: t.parentId, staffId: t.staffId, subject: t.subject, childId: t.childId, classId: t.classId, unreadParent: t.unreadParent, unreadStaff: t.unreadStaff, messages: (S.threads.find(x => x.id === t.id) || {}).messages || [], live: true }));
   save();
 }
@@ -251,7 +288,7 @@ async function mirrorThreadMessages(threadId) {
   if (th) { th.unreadParent = r.data.thread.unreadParent; th.unreadStaff = r.data.thread.unreadStaff; th.messages = r.data.messages.map(m => ({ from: m.from, text: m.body, at: new Date(m.at).toISOString().slice(0, 16) })); }
   save();
 }
-const mapInvoice = x => ({ id: x.id, parentId: x.parentId, period: x.period, issued: x.issuedDate, due: x.dueDate, status: x.status, paidOn: x.paidOn, discountPct: x.discountPct, lines: (x.lines || []).map(l => ({ child: l.child, desc: l.desc, amt: l.amount })), enrolmentIds: x.enrolmentIds || [], live: true });
+const mapInvoice = x => ({ id: x.id, parentId: x.parentId, period: x.period, issued: x.issuedDate, due: x.dueDate, status: x.status, paidOn: x.paidOn, discountPct: x.discountPct, lines: (x.lines || []).map(l => ({ child: l.child, desc: l.desc, amt: l.amount })), enrolmentIds: x.enrolmentIds || [], refunds: x.refunds || [], note: x.note || '', cancelledOn: x.cancelledOn || '', live: true });
 /** Reads a real <input type=file>'s chosen file and uploads it through whichever
     storage provider admin has active (Netlify by default, or Drive/OneDrive/GitHub
     once connected in Admin → Setup & Integrations) — the caller never needs to know

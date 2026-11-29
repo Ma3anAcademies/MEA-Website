@@ -328,14 +328,15 @@ README.md                    this file
 
 ## Before real families use this site
 
-- Replace every placeholder: course fees, times, teacher names, phone
-  number, email, testimonials and success stories are all sample content
-  from the original design mockups (once you edit them in Admin, real
-  edits save for real).
+- Replace every placeholder: course fees, times, phone number and email.
+  The sample testimonials are hidden; add real ones in Admin → Content.
+  Sample success stories stay hidden until you switch them on there.
+  Admin → Courses warns about any level with no price set.
 - Connect real email (Part 2) and send from your own verified domain,
   rather than Resend's shared test address.
 - Have the Privacy Policy, Terms, Cookies and Safeguarding pages reviewed
-  by a legal or data-protection adviser — the current text is a draft.
+  by a legal or data-protection adviser. Edit them in Admin → Content →
+  Legal pages; each shows a "draft" banner until you tick "Final".
 - Turn off "Show the preview build note" in Admin → Setup & Integrations
   once the content above is replaced.
 - Decide on payments (see "What's real" above) before relying on this for
@@ -375,3 +376,41 @@ A child's first lesson with each teacher is free and needs no payment up front. 
 ## Deleting accounts
 
 Admin → Parents & Children → a child's profile: "Remove from course" on any course withdraws an active place (or declines a request not yet approved). Admin → Parents & Children: delete a parent account (removes their children, class places, one-to-one requests, messages and unpaid invoices; paid invoices are kept as records) or remove a single child. Teachers are removed from Admin → Teachers (their classes are kept, unassigned).
+
+## Daily tasks (automatic)
+
+`netlify/functions/daily-tasks.mjs` runs every morning (07:00 UTC) once deployed. It:
+- emails families and teachers a reminder the day before each lesson;
+- emails invoice reminders 2 days before the due date, the day after it's missed, and a week later;
+- ends class places once a family's leaving date has passed;
+- if switched on in Admin → Invoices & Payments: creates each family's monthly invoices on the billing-start day, and frees a held place whose first invoice is overdue by the number of days you choose.
+
+Admin → Setup & Integrations shows when it last ran and has a "Run them now" button. Set `SITE_URL` so email links point at your real address.
+
+## Billing (Admin → Invoices & Payments)
+
+- Creating the month's invoices twice never bills anyone twice for the same month/term.
+- Each invoice can be edited (lines, due date), cancelled, marked paid, or have a refund recorded. Recording a refund doesn't move money: refund card payments in Stripe first.
+- Overdue invoices are highlighted (filter "Overdue") and shown on the dashboard. Parents can print or save a receipt from any paid invoice.
+
+## Lessons, holidays and new terms (Admin → Classes)
+
+- Open a class to cancel a single lesson (families and the teacher are told; it isn't charged or paid) or restore it.
+- Lesson settings → Holidays: no lessons, charges or teacher hours on those dates.
+- "New term" copies running group classes onto new dates, optionally moving the current students across.
+- Wages can count every finished lesson, or only lessons with attendance taken (Teachers → Wages). Tick "Teachers can see their own hours and pay" to show it on their dashboard.
+
+## Parent self-service
+
+From a course in My Courses, parents can stop it or pause it (7 days' notice, as in the Terms) or request a different class time, which admin approves in Enrolments. In Settings they can change their profile, email address and password, choose which emails they get, and delete their account; a child can be removed from the child's profile. Their dashboard shows a "What happens next" checklist until the first lesson.
+
+## Teachers
+
+Teachers can start a message to the parents of their students or to the MEA team, set their weekly availability (shown to admin when arranging one-to-one lessons), add the lesson link for each class, post class announcements (families are notified and emailed), and change their password.
+
+## Admin oversight
+
+- Support → All conversations: read-only view of every conversation.
+- Reports: enrolments, money (invoiced, paid, refunded by month), class sizes, and an activity log of what each admin/moderator changed.
+- The dashboard refreshes itself every 90 seconds and lists what needs attention (requests, class changes, overdue invoices, unread messages).
+- Admin → Content edits the site details, notice banner, FAQs, testimonials and legal pages for everyone (saved on the server). Announcements reach families in My MEA and by email.

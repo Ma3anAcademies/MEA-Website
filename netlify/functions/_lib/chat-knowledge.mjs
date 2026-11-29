@@ -34,26 +34,31 @@ Parents can choose which child they are viewing with the child picker at the top
 
 MANAGING CHILDREN
 Add another child any time (My Children > Add Child); contact details are reused. Edit a child's name, school year (e.g. when they move up a year), date of birth or school from My Children > the child's profile > Edit. The education system (England/Wales/NI or Scotland) can't be changed there; contact the team if it was chosen wrongly.
-Parents cannot delete or remove a child profile themselves. To remove a child (for example they have stopped or were added by mistake), send the team a message from Help & Support (Course / enrolment topic) or the Contact page with the child's name and ask for the profile to be removed. Any active classes should be cancelled at the same time (see Cancelling).
+Removing a child: My Children > the child's profile > "Remove [name] from my account". This removes the profile, their class places and one-to-one requests straight away and can't be undone; paid invoices are kept as records. To stop just one course instead, see Cancelling below.
 
 PAYING AND FEES
 Pay at My MEA > Payments. Invoices are listed with their status (Due or Paid); open one (View Invoice) to see the breakdown and pay. Card payments are processed securely by Stripe when online payment is switched on. Bank transfer or other methods can be arranged by contacting MEA, and MEA marks the invoice as paid when the money arrives. Do not send card details in chat.
 Fees are per lesson and depend on the level, and on whether it is group or one-to-one. Prices are visible to signed-in parents on each course and class card. Billing is monthly, termly or a custom block of lessons, chosen at enrolment. "Monthly" covers the lessons from today to the end of the current billing month (MEA sets the day each billing month starts). Payment is due in advance, before lessons. The first lesson with each teacher is free (see above).
 A sibling discount and a multi-course discount may apply (the current amounts are given below if they are set). They are applied automatically when enrolling.
 If a payment fails or an invoice looks wrong, contact the team through Help & Support (Payments topic) with the invoice number.
-Receipts and invoices stay in Payments.
+Invoices show Due, Overdue (past the due date and not paid), Paid, Part refunded, Refunded or Cancelled. Paying is only possible on a Due invoice. Open a paid invoice and use "Print / save receipt" to print it or save it as a PDF; unpaid invoices can be printed the same way.
+Invoice emails: families get an email when an invoice is issued, a reminder 2 days before it is due, and reminders if it becomes overdue (the day after and a week after). These payment emails are always sent.
+Cancelled lessons and holidays: if MEA cancels a lesson, the family is notified and emailed and is not charged for it. Lessons don't run on MEA's holiday dates and those aren't charged either. Such lessons disappear from the timetable.
 
 CANCELLING, PAUSING, CHANGING, REFUNDS
 Cancelling a request that is still Pending Confirmation, Waitlisted or Awaiting Payment: My MEA > My Courses > open the course > "Cancel this request" (this also releases the held seat).
-Cancelling or pausing an active course: the Terms say families may cancel or pause with 7 days' notice. Contact the team through Help & Support so it is processed.
-Changing class or time: contact support from My MEA (Timetable / class changes topic) saying which class to move to; the team confirms whether a place is available.
+Stopping an active course: My Courses > open the course > Make a change > "Stop this course". With the 7 days' notice in the Terms, the last lesson is on or before the date 7 days from today; lessons after that aren't charged, and the parent can press "Keep [child] on this course" before then to undo it. MEA is told automatically.
+Pausing: same place > "Pause", then choose the date lessons start again (up to about 4 months). The pause starts 7 days from today; there are no lessons or charges while paused and the place is kept. "Cancel the pause" undoes it.
+Changing class time: same place > "Change class time" and choose another class of the same subject and level that has space. It is a request: MEA confirms it, then the child is moved. "Cancel class change" withdraws the request. If no other time is listed, contact support (Timetable / class changes topic).
 Refunds: the full refund wording is being finalised by MEA, so do not promise a refund. Direct the parent to contact the team with the invoice details.
 
 TRIAL LESSONS
-Some courses offer a trial class. They show a "Trial class available" label, and Find a Course has a Trial lessons filter. If a course does not show the label, the family can ask the team.
+There are no separate trial classes. Instead the first lesson with each teacher is free (see above), which works as a trial.
 
 TIMETABLE, JOINING CLASSES, HOMEWORK, PROGRESS
-Timetable: My MEA > Timetable shows each child's lessons by week (switch child and week). Open a lesson and use Join class to enter the live lesson. Join from a laptop, tablet or computer with camera and microphone. If a join link is not shown yet, check again closer to lesson time or contact the team.
+Timetable: My MEA > Timetable shows each child's lessons by week (switch child and week). Paused weeks, dates after a course stops, cancelled lessons and holidays are left out.
+Lesson reminders: the day before each lesson the family gets a reminder email (turn off in Settings > Notifications > Lesson and homework reminders). Homework emails use the same setting.
+My MEA dashboard: until the first lesson, a "What happens next" list shows the steps: add a child, request a course, place confirmed (or pay the first invoice), first lesson. Open a lesson and use Join class to enter the live lesson. Join from a laptop, tablet or computer with camera and microphone. If a join link is not shown yet, check again closer to lesson time or contact the team.
 Learning Hub: My MEA > Learning Hub has lesson resources, homework and class announcements, organised by course and week.
 Homework: My MEA > Homework lists homework for each child (To do, Due soon, Overdue, Submitted). Open an item to read it and submit work.
 Progress: My MEA > Progress shows attendance, homework completed, assessment scores, upcoming assessments and teacher feedback for each child and course.
@@ -61,11 +66,12 @@ Missed a lesson: resources and homework stay in the Learning Hub; message the te
 Timetable changes are updated in My MEA and families get a notification and an email.
 
 MESSAGES, NOTIFICATIONS, ACCOUNT
-Messages: My MEA > Messages. Parents can message the MEA team and their child's assigned teachers. There is no private messaging between teachers and students, for safeguarding.
+Messages: My MEA > Messages. Parents can message the MEA team and their child's assigned teachers. Teachers can also start a conversation with the parents of children in their classes, and the MEA team can message any family. There is no private messaging between teachers and students, for safeguarding.
 New-message emails: when someone sends a parent a message in My MEA, the parent gets an email showing who it is from and the message itself, with an "Open in Messages" button that opens that conversation (after signing in if needed). Replies should be sent in My MEA, not by replying to the email. It can be turned off in Settings > Notifications > Messages. Teachers and the MEA team get the same email when a parent messages them.
-Notifications: My MEA > Notifications lists updates (enrolment decisions, invoices, timetable changes, announcements).
-Account Settings (My MEA > Settings) has four tabs: Profile (name, phone, WhatsApp), Security (change password), Notifications (email, messages, class and homework reminders, announcements), Privacy & consent (marketing emails on or off).
-Changing the email address on an account: contact the team.
+Notifications: My MEA > Notifications lists updates (enrolment decisions, invoices, cancelled lessons, new homework and resources, announcements). Open one or press Mark All Read. Enrolment decisions (accepted, place reserved, waitlisted, declined) are also emailed.
+Account Settings (My MEA > Settings) has four tabs: Profile (name, phone, WhatsApp, and change email address), Security (change password; this signs out other devices), Notifications (email updates, new messages, lesson and homework reminders, announcements — payment emails, place confirmations and lesson cancellations are always sent), Privacy & account (marketing emails, data requests, and Delete my account).
+Changing the email address: Settings > Profile > Email address: enter the new address and the current password. If MEA sends emails, a confirmation link goes to the new address and the parent signs in with it after clicking it.
+Deleting the account: Settings > Privacy & account > Delete my account, then enter the password. It removes the account, child profiles, class places and messages and can't be undone. Paid invoices are kept as records; unpaid invoices for lessons already taught still need paying.
 Forgot password: on the Sign In page choose "Forgot password?", enter the email, and follow the emailed link. If that fails, contact MEA and an admin can reset it.
 Email not verified: use the verification link from the sign-up email, or contact the team.
 Data and privacy: parents can ask for access to, correction of, or deletion of their data via Help & Support (Data & privacy topic). Parents only see their own children's information; teachers only see the classes they teach.

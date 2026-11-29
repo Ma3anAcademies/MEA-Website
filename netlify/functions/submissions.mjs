@@ -2,6 +2,8 @@ import { readToken } from "./_lib/auth.mjs";
 import { getClass } from "./_lib/classes.mjs";
 import { getHomework, listSubmissionsForHomework, listSubmissionsForChild, submitHomework, markSubmission } from "./_lib/homework.mjs";
 import { listChildren } from "./_lib/children.mjs";
+import { listAllChildren } from "./_lib/children.mjs";
+import { notifyParent } from "./_lib/notifications.mjs";
 import { json, err } from "./_lib/http.mjs";
 
 export default async (req) => {
@@ -53,6 +55,8 @@ export default async (req) => {
     if (!hw) return err(404, "That homework wasn't found.");
     const { submission, error } = await markSubmission(homeworkId, childId, score, feedback);
     if (error) return err(404, error);
+    const child = (await listAllChildren()).find((c) => c.id === childId);
+    if (child) await notifyParent(child.parentId, { type: "Homework", childId, text: `${child.first}'s homework "${hw.title}" has been marked (${score}/10).`, route: `/my-mea/homework/${homeworkId}?child=${childId}` });
     return json({ submission });
   }
   return err(405, "Method not allowed.");

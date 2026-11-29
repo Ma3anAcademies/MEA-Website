@@ -14,7 +14,7 @@
     if (!info.connected) return;
     if (info.user) await syncForUser(mirrorSignedInUser(info.user));
     else {
-      await syncCatalog(null);
+      await Promise.all([syncCatalog(null), syncSite(null)]);
       // Signed out on the server (session expired, password changed, account removed)
       // but still marked signed in here: sign out locally too, so a protected page —
       // e.g. a message link from an email — goes to sign-in and then straight back.

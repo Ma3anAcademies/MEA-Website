@@ -34,7 +34,7 @@ export async function addMessage(threadId, senderId, body, senderIsParent) {
   const id = crypto.randomUUID();
   const msg = { id, threadId, from: senderId, body: String(body).trim(), at: Date.now() };
   await msgs().setJSON(`m:${threadId}:${id}`, msg);
-  const updated = { ...th, unreadParent: !senderIsParent, unreadStaff: senderIsParent };
+  const updated = { ...th, unreadParent: !senderIsParent, unreadStaff: senderIsParent, lastAt: msg.at };
   await threads().setJSON(`t:${threadId}`, updated);
   return { message: msg, thread: updated };
 }
@@ -59,3 +59,6 @@ export async function deleteThreadsForParent(parentId) {
     if (th) await threads().delete(`s:${th.staffId}:${row.id}`);
   }
 }
+
+/** Every conversation (admin read-only safeguarding view). */
+export async function listAllThreads() { return listJSON(threads(), "t:"); }

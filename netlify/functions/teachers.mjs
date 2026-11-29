@@ -1,6 +1,8 @@
-import { readToken, adminCan } from "./_lib/auth.mjs";
-import { listTeachers, createTeacher, updateTeacher, deleteTeacher } from "./_lib/teachers.mjs";
+import { readToken, adminCan, signToken, sessionCookie, SESSION_SECONDS } from "./_lib/auth.mjs";
+import { listTeachers, createTeacher, updateTeacher, deleteTeacher, getTeacher, verifyTeacherLogin, adminSetTeacherPassword } from "./_lib/teachers.mjs";
 import { listClasses, updateClass } from "./_lib/classes.mjs";
+import { cleanSlotList } from "./_lib/pricing-settings.mjs";
+import { logAction } from "./_lib/audit.mjs";
 import { json, err } from "./_lib/http.mjs";
 
 export default async (req) => {
@@ -14,6 +16,25 @@ export default async (req) => {
     // /api/admin-directory).
     return json({ teachers: teachers.map((t) => ({ id: t.id, name: t.name, subjects: t.subjects || "", levels: t.levels || "", qual: t.qual || "", bio: t.bio || "", publish: !!t.publish, createdAt: t.createdAt })) });
   }
+  // A teacher can set their own weekly availability (used to match one-to-one lessons).
+  if (payload && payload.role === "teacher" && req.method === "PATCH") {
+    let body; try { body = await req.json(); } catch { return err(400, "Invalid request."); }
+    if (body.id !== payload.id || Object.keys(body).some((k) => !["id", "availability"].includes(k))) return err(403, "You can only change your own availability.");
+    const { teacher, error } = await updateTeacher(payload.id, { availability: cleanSlotList(body.availability) });
+    if (error) return err(404, error);
+    return json({ availability: teacher.availability });
+  }
+  // A teacher changing their own password (needs the current one). Other devices are signed out.
+  if (payload && payload.role === "teacher" && req.method === "POST") {
+    let body; try { body = await req.json(); } catch { return err(400, "Invalid request."); }
+    if (body.action !== "password") return err(403, "Only admin can create teacher accounts.");
+    const t = await getTeacher(payload.id);
+    if (!t || !(await verifyTeacherLogin(t.email, body.current))) return err(400, "Your current password isn't right.", { field: "current" });
+    const { teacher, error } = await adminSetTeacherPassword(t.id, body.password);
+    if (error) return err(400, error, { field: "password" });
+    const token = signToken({ role: "teacher", id: teacher.id, name: teacher.name, email: teacher.email, epoch: teacher.epoch, exp: Math.floor(Date.now() / 1000) + SESSION_SECONDS });
+    return json({ ok: true }, 200, { "set-cookie": sessionCookie(req, token, SESSION_SECONDS) });
+  }
   if (!payload || payload.role !== "admin") return err(401, "Admin sign-in required.");
   const NOPE = () => err(403, "Your account doesn't have access to this area.");
 
@@ -23,6 +44,7 @@ export default async (req) => {
     const { teacher, error, field } = await createTeacher(body);
     if (error) return err(400, error, { field });
     const { salt, hash, ...safe } = teacher;
+    await logAction(payload, "Created a teacher account", teacher.name);
     return json({ teacher: safe });
   }
   if (req.method === "PATCH") {
@@ -43,6 +65,7 @@ export default async (req) => {
     }
     if (!Object.keys(clean).length) return err(400, "Nothing to update.");
     const { teacher, error } = await updateTeacher(id, clean);
+    if (!error) await logAction(payload, clean.hourlyRate !== undefined ? "Changed a teacher's hourly pay" : "Edited a teacher", `${teacher.name}: ${Object.keys(clean).join(", ")}`);
     if (error) return err(404, error);
     const { salt, hash, ...safe } = teacher;
     return json({ teacher: safe });
@@ -58,6 +81,7 @@ export default async (req) => {
     for (const c of theirs) await updateClass(c.id, { teacherId: "" });
     const { error } = await deleteTeacher(id);
     if (error) return err(404, error);
+    await logAction(payload, "Removed a teacher account", id);
     return json({ ok: true, unassigned: theirs.length });
   }
   return err(405, "Method not allowed.");

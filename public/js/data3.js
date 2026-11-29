@@ -114,10 +114,16 @@ function avail(cl) {
   if (l <= 2) return { k: 'limited', label: 'Limited places', cls: 'chip-yellow', icon: 'alert-triangle' };
   return { k: 'open', label: 'Places available', cls: 'chip-green', icon: 'check-circle' };
 }
-function classSessions(cl, from, to) {
+/* No lesson on a cancelled date or a holiday (admin sets both); for one child, also none
+   while their place is paused or after their leaving date. Same rule as billing and pay. */
+const isHoliday = d => (SITE.holidays || []).some(x => d >= x.from && d <= (x.to || x.from));
+const lessonCancelled = (cl, d) => (cl.cancelled || []).some(c => c.date === d);
+const enrolSkips = (e, d) => !!e && ((e.leaveOn && d > e.leaveOn) || (e.pause && d >= e.pause.from && d <= e.pause.until));
+function classSessions(cl, from, to, opts = {}) {
   const out = [];
   for (let d = from; d <= to; d = isoAdd(d, 1)) {
     if (d < cl.startDate || d > cl.endDate) continue;
+    if (!opts.withCancelled && (lessonCancelled(cl, d) || isHoliday(d))) continue;
     const dw = dowOf(d);
     cl.days.forEach(x => { if (x.d === dw) out.push({ id: `${cl.id}@${d}@${x.start}`, classId: cl.id, date: d, start: x.start, end: x.end }); });
   }
@@ -140,6 +146,10 @@ function schedText(cl) {
   });
   return { days: groups.map(g => g.d.map(d => DAYS[d] + 's').join(' & ')).join('; '), time: groups.map(g => fmtRange(g.s, g.e)).join('; '), short: groups.map(g => g.d.map(d => DS[d]).join(' & ') + ' ' + fmtRange(g.s, g.e)).join('; ') };
 }
+/* The success stories bundled with the site are samples, so they're hidden unless admin
+   switches them on (Admin → Content). Testimonials are only the real ones admin adds. */
+const shownStories = () => S.storiesShown ? (S.stories || []).filter(x => x.pub) : [];
+const shownTestimonials = () => (S.testimonials || []).filter(x => x.pub);
 const startsLater = cl => cl.startDate > todayISO();
 /* "Starts 3 Dec", or the term name — or, for classes made without a term name (e.g.
    one-to-one lessons), when they run until. Never blank. */
@@ -197,9 +207,11 @@ function hwStatus(hw, childId) {
 const myNotifs = pid => S.notifications.filter(n => n.parentId === pid).sort((a, b) => b.date.localeCompare(a.date));
 const unreadNotifs = pid => myNotifs(pid).filter(n => !n.read).length;
 const lastAt = t => (t.messages && t.messages.length ? t.messages[t.messages.length - 1].at : '') || '';
-const myThreads = u => S.threads.filter(t => u.role === 'parent' ? t.parentId === u.id : t.staffId === u.id || (u.role === 'admin' && (userById(t.staffId) || {}).role === 'admin')).sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
-const unreadThreads = u => myThreads(u).filter(t => u.role === 'parent' ? t.unreadParent : t.unreadStaff).length;
-function addNotif(parentId, type, childId, text, route) { S.notifications.push({ id: uid('nt'), parentId, type, childId, text, route, date: todayISO(), read: false }); }
+const myThreads = u => S.threads.filter(t => u.role === 'parent' ? t.parentId === u.id : t.staffId === u.id || (u.role === 'teacher' && t.parentId === u.id) || (u.role === 'admin' && (t.staffId === 'admin' || (userById(t.staffId) || {}).role === 'admin'))).sort((a, b) => lastAt(b).localeCompare(lastAt(a)));
+const unreadThreads = u => myThreads(u).filter(t => t.parentId === u.id ? t.unreadParent : t.unreadStaff).length;
+/* With the live backend, notifications are created on the server when things happen (so
+   families see them on any device); this local version is only for an offline preview. */
+function addNotif(parentId, type, childId, text, route) { if (LIVE_BACKEND) return; S.notifications.push({ id: uid('nt'), parentId, type, childId, text, route, date: todayISO(), read: false }); }
 const familyDiscount = pid => SITE.siblingDiscount && childrenOf(pid).filter(c => enrolsOf(c.id, ['Active']).length).length >= 2 ? SITE.siblingDiscount : 0;
 function invoiceTotals(inv) { const sub = inv.lines.reduce((a, l) => a + l.amt, 0), disc = inv.discountPct ? Math.round(sub * inv.discountPct) / 100 : 0; return { sub, disc, total: sub - disc }; }
 const ENQ_TOPICS = { 'Course & registration': 'Admissions team', 'Fees / payment': 'Accounts team', 'Technical / account access': 'Technical support', 'Timetable / class changes': 'Timetable team', 'General enquiry': 'Support team' };

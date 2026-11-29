@@ -64,3 +64,17 @@ export async function sendNewMessageEmail(to, name, fromName, link, { subject, t
       <p style="color:#5A6E85;font-size:13px">Please reply in My MEA rather than to this email. You can turn these emails off in Settings &gt; Notifications.</p>`),
   });
 }
+
+/** A general-purpose notice: a heading, a few short paragraphs (plain text, escaped) and
+    an optional button. Used for enrolment decisions, invoices, reminders, cancellations
+    and admin alerts, so they all look the same. */
+export async function sendNotice({ to, name, subject, heading, paragraphs = [], button }) {
+  if (!to) return { skipped: true };
+  return send({
+    to, subject: String(subject).slice(0, 150),
+    html: wrap(escHtml(heading || subject), `
+      ${name ? `<p>Hi ${escHtml(name)},</p>` : ""}
+      ${paragraphs.filter(Boolean).map((p) => `<p style="white-space:pre-wrap">${escHtml(p)}</p>`).join("")}
+      ${button && button.link ? `<p style="margin:24px 0"><a href="${escHtml(button.link)}" style="background:#0672AB;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">${escHtml(button.label)}</a></p>` : ""}`),
+  });
+}

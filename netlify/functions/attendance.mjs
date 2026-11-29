@@ -1,6 +1,7 @@
 import { readToken } from "./_lib/auth.mjs";
 import { getClass } from "./_lib/classes.mjs";
-import { listAttendanceForSession, listAttendanceForChild, setAttendance } from "./_lib/attendance.mjs";
+import { listAttendanceForSession, listAttendanceForChild, setAttendance, listAttendanceTaken } from "./_lib/attendance.mjs";
+import { adminCan } from "./_lib/auth.mjs";
 import { listChildren } from "./_lib/children.mjs";
 import { json, err } from "./_lib/http.mjs";
 
@@ -15,6 +16,10 @@ export default async (req) => {
       const all = [];
       for (const k of kids) all.push(...(await listAttendanceForChild(k.id)));
       return json({ attendance: all });
+    }
+    if (url.searchParams.get("taken") && payload.role === "admin") {
+      if (!(await adminCan(payload, "wages"))) return err(403, "Your account doesn't have access to this area.");
+      return json({ taken: await listAttendanceTaken(url.searchParams.get("from"), url.searchParams.get("to")) });
     }
     const classId = url.searchParams.get("classId"), date = url.searchParams.get("date");
     if (!classId || !date) return err(400, "Missing classId or date.");
