@@ -159,7 +159,7 @@ async function mirrorDirectory(user) {
   // Accounts deleted elsewhere disappear here too (the admin's own record always stays).
   const realP = new Set(r.data.parents.map(p => p.id));
   S.users = S.users.filter(x => x.role !== 'parent' || !x.live || realP.has(x.id));
-  S.users = mergeAdditive(S.users, r.data.parents, p => ({ id: p.id, role: 'parent', name: p.name, email: p.email || '', phone: p.phone || '', verified: true, notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(p.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
+  S.users = mergeAdditive(S.users, r.data.parents, p => ({ id: p.id, role: 'parent', name: p.name, email: p.email || '', phone: p.phone || '', verified: p.verified !== false, invitedAt: p.invitedAt || null, notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(p.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
   S.users = mergeAdditive(S.users, r.data.teachers || [], t => ({ id: t.id, role: 'teacher', name: t.name, email: t.email || '', subjects: t.subjects || '', levels: t.levels || '', qual: t.qual || '', bio: t.bio || '', publish: !!t.publish, availability: t.availability || [], ...(t.hourlyRate != null ? { hourlyRate: +t.hourlyRate || 0 } : {}), notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(t.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
   S.children = mergeLive(S.children, r.data.children, c => ({ id: c.id, parentId: c.parentId, first: c.first, last: c.last, sys: c.sys, stage: c.stage, dob: c.dob || '', school: c.school || '', status: c.status || 'Active', live: true }));
   save();

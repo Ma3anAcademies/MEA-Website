@@ -373,6 +373,10 @@ Teachers have multiple subjects and levels (tick boxes). "Add lesson" creates a 
 
 A child's first lesson with each teacher is free and needs no payment up front. Parents see "First lesson free" on the class cards, in the enrol pop-up and on the enrolment page ("To pay before starting: £0"). When admin approves the request the child is enrolled straight away (no "Awaiting Payment" step); any further lessons in the period they chose go on a separate invoice ("After the free first lesson"), due a couple of days after that lesson. It's given once per child per teacher (a class with no teacher yet counts on its own). For a student admin adds directly, the free lesson comes off their next monthly invoice. Students already enrolled before this went live (29 Nov 2026) aren't treated as new.
 
+## Creating parent accounts for families (Admin → Parents & Children)
+
+"Create parent account" lets you set up a family yourself (handy for moving existing families over at launch): enter the parent's name, email and phone, and optionally their children (name and school year). The parent gets an email with a "Set up my account" button: they press it, choose a password, and they're signed in. Doing that also confirms their email. The link lasts 14 days. Until they've done it, the parent shows as "Invite sent", with a "Send set-up email" button if they lost the email. This needs email sending connected (Part 2).
+
 ## Deleting accounts
 
 Admin → Parents & Children → a child's profile: "Remove from course" on any course withdraws an active place (or declines a request not yet approved). Admin → Parents & Children: delete a parent account (removes their children, class places, one-to-one requests, messages and unpaid invoices; paid invoices are kept as records) or remove a single child. Teachers are removed from Admin → Teachers (their classes are kept, unassigned).

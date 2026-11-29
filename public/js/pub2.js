@@ -314,6 +314,7 @@ async function completeVerify(token, ret) {
 R('/account/password-reset', (p, q, u) => {
   const st = UI.reset;
   if (EMAIL_CONFIGURED && q.stage === 'set' && q.token) {
+    if (q.welcome) return authLayout('Welcome to MEA', 'Your account is ready. Choose a password to finish setting it up — you\u2019ll use it with your email address to sign in.', h`<form data-form="setpwReal" data-welcome="1" data-token="${q.token}" novalidate class="stack">${fld({ name: 'password', label: 'Choose a password', type: 'password', req: 1, auto: 'new-password', hint: 'At least 8 characters, including a number.' })}${fld({ name: 'confirm', label: 'Type it again', type: 'password', req: 1, auto: 'new-password' })}<button class="btn btn-pink btn-block" type="submit">Set up my account</button></form>`);
     return authLayout('Choose a new password', '', h`<form data-form="setpwReal" data-token="${q.token}" novalidate class="stack">${fld({ name: 'password', label: 'New password', type: 'password', req: 1, auto: 'new-password', hint: 'At least 8 characters, including a number.' })}${fld({ name: 'confirm', label: 'Confirm new password', type: 'password', req: 1, auto: 'new-password' })}<button class="btn btn-primary btn-block" type="submit">Save new password</button></form>`);
   }
   if (EMAIL_CONFIGURED && st && st.stage === 'sent') {
@@ -340,8 +341,8 @@ Forms.setpwReal = async (f, v) => {
   const e = {}; if (v.password.length < 8 || !/\d/.test(v.password)) e.password = 'Use at least 8 characters, including a number.'; if (v.confirm !== v.password) e.confirm = 'The passwords do not match.';
   if (!showErrors(f, e)) return;
   const r = await api('reset', { method: 'PATCH', body: { token: f.dataset.token, password: v.password } });
-  if (!r.ok) { showErrors(f, { password: (r.data && r.data.error) || 'That reset link is invalid or has expired.' }); return; }
+  if (!r.ok) { showErrors(f, { password: (r.data && r.data.error) || 'That link is invalid or has expired.' }); return; }
   const user = mirrorSignedInUser(r.data.user);
   await mirrorChildrenFromServer(user.id); await syncCatalog(user); await mirrorEnrolments(user); await mirrorEnquiries(user); await mirrorAllMyHomework(user.id); await mirrorMyInvoices();
-  toast('Password updated.'); signInUser(user);
+  toast(f.dataset.welcome ? `Welcome, ${user.name.split(' ')[0]}! Your account is set up.` : 'Password updated.'); signInUser(user);
 };

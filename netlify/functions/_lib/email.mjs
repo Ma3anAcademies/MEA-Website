@@ -78,3 +78,18 @@ export async function sendNotice({ to, name, subject, heading, paragraphs = [], 
       ${button && button.link ? `<p style="margin:24px 0"><a href="${escHtml(button.link)}" style="background:#0672AB;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">${escHtml(button.label)}</a></p>` : ""}`),
   });
 }
+
+/** Invite for an account MEA created for a family: one button to choose a password,
+    which also confirms the email address. */
+export async function sendAccountInviteEmail(to, name, link, children = []) {
+  const kids = children.length ? `<p>We've already added ${escHtml(children.join(", "))} to your account.</p>` : "";
+  return send({
+    to, subject: "Your MEA parent account is ready",
+    html: wrap("Welcome to MEA", `
+      <p>Hi ${escHtml(name)},</p>
+      <p>We've set up your MEA parent account for <strong>${escHtml(to)}</strong>. Press the button below, choose a password, and you're in. That's all you need to do.</p>
+      ${kids}
+      <p style="margin:24px 0"><a href="${link}" style="background:#D1174D;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">Set up my account</a></p>
+      <p style="color:#5A6E85;font-size:13px">This link works for 14 days. After that, use "Forgot password?" on the sign-in page with this email address. If you weren't expecting this, you can ignore it.</p>`),
+  });
+}

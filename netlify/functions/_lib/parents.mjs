@@ -54,7 +54,7 @@ export async function getParentByEmail(email) {
 
 /** Admin-only: every parent account, without password fields. */
 export async function listAllParents() {
-  return (await listJSON(store(), "a:")).map((v) => ({ id: v.id, name: v.name, email: v.email, phone: v.phone, whatsapp: v.whatsapp || "", createdAt: v.createdAt, verified: v.verified }));
+  return (await listJSON(store(), "a:")).map((v) => ({ id: v.id, name: v.name, email: v.email, phone: v.phone, whatsapp: v.whatsapp || "", createdAt: v.createdAt, verified: v.verified, invitedAt: v.invitedAt || null }));
 }
 
 export async function changeParentPassword(id, current, next) {
@@ -128,7 +128,7 @@ export async function createResetToken(email) {
 }
 export async function consumeResetToken(token, newPassword) {
   const rec = await tokenStore().get(`rtok:${token}`, { type: "json" }).catch(() => null);
-  if (!rec || rec.expires < Date.now()) return { error: "That reset link has expired. Request a new one." };
+  if (!rec || rec.expires < Date.now()) return { error: "That link has expired. Use \"Forgot password?\" on the sign-in page to get a new one." };
   const problem = passwordProblem(newPassword);
   if (problem) return { error: problem };
   const account = await getAccount(rec.parentId);
@@ -171,4 +171,31 @@ export async function changeParentEmail(id, newEmail) {
   await store().setJSON(`e:${hex(e)}`, id);
   await store().delete(`e:${hex(normEmail(a.email))}`);
   return { account: updated, token: willVerify ? await createVerificationToken(id) : null };
+}
+
+/** Admin creates a parent's account for them (e.g. moving existing families over at
+    launch). It starts unverified with an unusable random password; the parent sets their
+    own password from the emailed link (createSetupToken), which also verifies the email. */
+export async function adminCreateParent({ name, email, phone, whatsapp }) {
+  const e = normEmail(email);
+  if (!name || String(name).trim().length < 2) return { error: "Enter the parent's full name.", field: "name" };
+  if (!EMAIL.test(e)) return { error: "Enter a valid email address.", field: "email" };
+  if (await store().get(`e:${hex(e)}`, { type: "json" }).catch(() => null)) return { error: "An account with this email already exists.", field: "email" };
+  const id = crypto.randomUUID(), salt = crypto.randomBytes(16);
+  const hash = (await scrypt(crypto.randomBytes(32).toString("hex"), salt, 64)).toString("hex");
+  const account = { id, role: "parent", name: String(name).trim().slice(0, 120), email: e, phone: String(phone || "").slice(0, 30), whatsapp: String(whatsapp || "").slice(0, 30), salt: salt.toString("hex"), hash, epoch: 1, createdAt: Date.now(), verified: false, invitedAt: Date.now() };
+  await putAccount(account);
+  await store().setJSON(`e:${hex(e)}`, id);
+  return { account };
+}
+const SETUP_TTL_MS = 14 * 24 * 60 * 60 * 1000; // invite links last 14 days
+/** A "set up your account" link for an admin-created account: choosing a password through
+    it signs the parent in and marks the email as verified (same as a password reset). */
+export async function createSetupToken(parentId) {
+  const a = await getAccount(parentId);
+  if (!a) return { error: "That parent account wasn't found." };
+  const token = newToken();
+  await tokenStore().setJSON(`rtok:${token}`, { parentId, expires: Date.now() + SETUP_TTL_MS, setup: true });
+  await putAccount({ ...a, invitedAt: Date.now() });
+  return { account: a, token };
 }
