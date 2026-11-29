@@ -1,3 +1,4 @@
+import { removeAllSubscriptions } from "./push.mjs";
 /* Removing people's data, shared by admin (Parents & Children) and parents themselves
    (their own account, or one child). */
 import { deleteParentAccount } from "./parents.mjs";
@@ -24,5 +25,6 @@ export async function deleteFamily(parentId) {
   for (const c of theirs) await removeChildEverywhere(c, enrolments);
   await deleteThreadsForParent(parentId);
   await deleteUnpaidForParent(parentId);
+  await removeAllSubscriptions(parentId);
   return { ok: true, children: theirs.length, account };
 }

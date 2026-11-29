@@ -814,6 +814,7 @@ R('/admin/setup', (p, q, u) => {
   const page = adminPage('Setup & Integrations', 'key', 'A real backend, mostly with no third-party account needed — just Netlify itself', h`
   ${statusCard}${emailCard}${paymentsCard}
   <div class="row" style="margin-bottom:20px">${btn2('Check connection again', 'recheckBackend', 'refresh')}</div>
+  ${pushPanel('admin')}
   <section class="panel" style="margin-bottom:20px"><h2><span class="l">${ic('clock')}Daily tasks</span></h2><p class="muted">Every morning the site sends lesson reminders for the next day, chases unpaid invoices, takes families off classes once their leaving date has passed, and (if switched on) creates the monthly invoices and releases unpaid held places. ${UI.lastDaily ? h`Last run: <strong>${UI.lastDaily.date}</strong> — ${plural(UI.lastDaily.reminders || 0, 'reminder')}, ${plural(UI.lastDaily.invoiceReminders || 0, 'invoice reminder')}, ${plural(UI.lastDaily.left || 0, 'family', 'families')} left a class.` : ''}</p>${LIVE_BACKEND ? h`<button class="btn btn-outline" data-act="runDaily">${ic('refresh')}Run them now</button>` : ''}</section>
   <div class="stack">
     <section class="panel"><h2><span class="l">${ic('key')}How this works</span></h2><p class="muted mb0">This site's accounts, catalogue, enrolments, homework and messages all run on <strong>Netlify Functions</strong> (small bits of server code) and <strong>Netlify Blobs</strong> (Netlify's own built-in storage) — both included automatically with any Netlify site, at no extra cost for this scale of use. No account to create, no API key to paste, for any of that. Only real email (step 3) needs a small, optional third-party service.</p></section>
@@ -860,7 +861,7 @@ R('/admin/setup', (p, q, u) => {
       ${fld({ name: 'youtube', label: 'YouTube URL', value: SITE.social.youtube || '' })}${fld({ name: 'linkedin', label: 'LinkedIn URL', value: SITE.social.linkedin || '' })}
       ${fld({ name: 'tiktok', label: 'TikTok URL', value: SITE.social.tiktok || '' })}
     </div><button class="btn btn-primary" type="submit" style="margin-top:16px">Save site details</button></form></section>`);
-  page.after = () => { if (LIVE_BACKEND && !UI.storageSettings) liveRefresh(loadStorageSettings()); if (LIVE_BACKEND) liveRefresh(api('admin-tools').then(r => { UI.lastDaily = r.ok ? r.data.lastRun : null; })); };
+  page.after = () => { if (LIVE_BACKEND && !UI.storageSettings) liveRefresh(loadStorageSettings()); if (LIVE_BACKEND) liveRefresh(refreshPushState()); if (LIVE_BACKEND) liveRefresh(api('admin-tools').then(r => { UI.lastDaily = r.ok ? r.data.lastRun : null; })); };
   return page;
 }, AR);
 Actions.runDaily = async t => {

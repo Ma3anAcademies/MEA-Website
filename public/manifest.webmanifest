@@ -1,0 +1,24 @@
+{
+  "name": "MEA Tuition",
+  "short_name": "MEA",
+  "description": "My MEA: timetables, lesson links, homework, messages and payments for Ma3an Education Academies.",
+  "id": "/",
+  "start_url": "/?source=app#/my-mea",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#0672AB",
+  "lang": "en-GB",
+  "categories": ["education"],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Timetable", "url": "/?source=app#/my-mea/timetable", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Messages", "url": "/?source=app#/my-mea/messages", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Payments", "url": "/?source=app#/my-mea/payments", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

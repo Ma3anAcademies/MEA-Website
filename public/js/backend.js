@@ -208,6 +208,7 @@ async function syncForUser(user) {
   if (user.role === 'teacher') tasks.push(mirrorMyStudents());
   if (user.role === 'admin') tasks.push(mirrorEnquiries(user), mirrorDirectory(user), mirrorAllInvoices(user));
   await Promise.all(tasks);
+  if (typeof syncPushForUser === 'function') syncPushForUser(); // link this device's notifications to whoever signed in
   if (user.role === 'parent') await mirrorAllMyHomework(user.id); // needs the classes and enrolments above
 }
 

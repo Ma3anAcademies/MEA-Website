@@ -11,6 +11,7 @@ import { listEnrolments } from "./enrolments.mjs";
 import { notifyParent } from "./notifications.mjs";
 import { emailAdmins } from "./recipients.mjs";
 import { sendNotice } from "./email.mjs";
+import { pushTo } from "./push.mjs";
 import { siteUrl, wants } from "./prefs.mjs";
 
 const gbp = (n) => "£" + Number(n || 0).toFixed(2).replace(/\.00$/, "");
@@ -57,6 +58,7 @@ async function teacherNewStudent(d, origin) {
   if (!d.teacher || !d.teacher.email || !(await wants(d.teacher.id, "email"))) return;
   const prices = await getPricing(), active = (await listEnrolments()).filter((e) => e.classId === d.cls.id && e.status === "Active").length;
   const hidden = d.cls.kind !== "o2o" && d.cls.capacity > 1 && active < (prices.minStudents || 1);
+  await pushTo(d.teacher.id, { title: `New student in ${d.title}`, body: `${d.child.first} ${d.child.last} has joined (${active} student${active === 1 ? "" : "s"} now).`, url: "/#/teacher/classes" });
   await sendNotice({ to: d.teacher.email, name: d.teacher.name, subject: `New student in ${d.title}`, heading: "A new student has joined", paragraphs: [`${d.child.first} ${d.child.last} (${d.child.stage}) has joined ${d.title} (${d.when}). The class now has ${active} student${active === 1 ? "" : "s"}.`, hidden ? `You'll see this class in your portal once ${prices.minStudents} students have joined.` : ""], button: { label: "Open Teacher Portal", link: `${await siteUrl(origin)}/#/teacher/classes` } });
 }
 

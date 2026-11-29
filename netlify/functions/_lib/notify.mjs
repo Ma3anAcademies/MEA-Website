@@ -9,6 +9,7 @@ import { emailConfigured, sendNewMessageEmail } from "./email.mjs";
 import { listModerators } from "./moderators.mjs";
 
 import { setPrefs, wants } from "./prefs.mjs";
+import { pushToMany } from "./push.mjs";
 
 export async function setMessagePref(userId, on) { await setPrefs(userId, { messages: !!on }); }
 const wantsMessages = (userId) => wants(userId, "messages");
@@ -23,7 +24,6 @@ async function nameOf(role, id) {
     https://meatuition.org.uk (SITE_URL overrides it); text = the message just sent. */
 export async function notifyNewMessage(thread, sender, origin, text) {
   try {
-    if (!emailConfigured()) return;
     const site = (process.env.SITE_URL || origin || "").replace(/\/+$/, "");
     // The recipient is whoever is on the other side of the conversation from the sender.
     const toParent = sender.side ? sender.side === "staff" : sender.role !== "parent";
@@ -39,13 +39,16 @@ export async function notifyNewMessage(thread, sender, origin, text) {
       // The MEA support inbox: the admin notification address, plus every moderator
       // who has the "support" permission.
       link = `${site}/#/admin/support/${thread.id}`;
-      if (process.env.ADMIN_NOTIFY_EMAIL) recipients.push({ to: process.env.ADMIN_NOTIFY_EMAIL, name: "MEA Support", userId: "admin" });
+      recipients.push({ to: process.env.ADMIN_NOTIFY_EMAIL || "", name: "MEA Support", userId: "admin" });
       for (const m of await listModerators()) if ((m.perms || []).includes("support")) recipients.push({ to: m.email, name: m.name, userId: "mod:" + m.id });
     } else {
       const t = await getTeacher(thread.staffId); if (!t) return;
       recipients.push({ to: t.email, name: t.name, userId: t.id }); link = `${site}/#/teacher/messages/${thread.id}`;
     }
     const from = sender.role === "admin" ? "MEA Support Team" : await nameOf(sender.role, sender.id);
+    // Phone notification (to every device the recipient switched on), then email.
+    await pushToMany(recipients.map((r) => r.userId), { title: `New message from ${from}`, body: String(text || thread.subject || "").slice(0, 200), url: link.replace(/^https?:\/\/[^/]+/, "") || "/", tag: "thread-" + thread.id });
+    if (!emailConfigured()) return;
     const seen = new Set();
     for (const r of recipients) {
       if (!r.to || seen.has(r.to.toLowerCase())) continue; seen.add(r.to.toLowerCase());
