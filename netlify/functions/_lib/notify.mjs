@@ -10,6 +10,7 @@ import { listModerators } from "./moderators.mjs";
 
 import { setPrefs, wants } from "./prefs.mjs";
 import { pushToMany } from "./push.mjs";
+import { parentEmailOn } from "./email-settings.mjs";
 
 export async function setMessagePref(userId, on) { await setPrefs(userId, { messages: !!on }); }
 const wantsMessages = (userId) => wants(userId, "messages");
@@ -32,7 +33,7 @@ export async function notifyNewMessage(thread, sender, origin, text) {
     if (toParent) {
       // The "parent" side is usually a parent, but a teacher when a teacher wrote to the MEA team.
       const p = await getParent(thread.parentId), t = p ? null : await getTeacher(thread.parentId);
-      if (p) { recipients.push({ to: p.email, name: p.name, userId: p.id }); link = `${site}/#/my-mea/messages/${thread.id}`; }
+      if (p) { recipients.push({ to: p.email, name: p.name, userId: p.id, parent: true }); link = `${site}/#/my-mea/messages/${thread.id}`; }
       else if (t) { recipients.push({ to: t.email, name: t.name, userId: t.id }); link = `${site}/#/teacher/messages/${thread.id}`; }
       else return;
     } else if (thread.staffId === "admin") {
@@ -53,6 +54,7 @@ export async function notifyNewMessage(thread, sender, origin, text) {
     for (const r of recipients) {
       if (!r.to || seen.has(r.to.toLowerCase())) continue; seen.add(r.to.toLowerCase());
       if (!(await wantsMessages(r.userId))) continue;
+      if (r.parent && !(await parentEmailOn("messages"))) continue; // admin has turned message emails to parents off
       await sendNewMessageEmail(r.to, r.name, from, link, { subject: thread.subject, text });
     }
   } catch (e) { console.error("notifyNewMessage failed", e); }

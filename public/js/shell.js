@@ -66,9 +66,9 @@ function shellPublic(out, u, path) {
 /* ---------- parent portal ---------- */
 const PNAV = [['/my-mea', 'Dashboard', 'home'], ['/my-mea/children', 'My Children', 'users'], ['/my-mea/courses', 'My Courses', 'book-open'], ['/my-mea/timetable', 'Timetable', 'calendar'], ['/my-mea/learning', 'Learning Hub', 'folder'], ['/my-mea/homework', 'Homework', 'pencil'], ['/my-mea/progress', 'Progress', 'bar-chart'], ['/my-mea/payments', 'Payments', 'credit-card'], ['/my-mea/messages', 'Messages', 'message-square'], ['/my-mea/settings', 'Account Settings', 'settings']];
 const TNAV = [['/teacher', 'Dashboard', 'home'], ['/teacher/classes', 'My Classes', 'calendar'], ['/teacher/timetable', 'Timetable', 'clock'], ['/teacher/students', 'Students', 'users'], ['/teacher/resources', 'Teaching Resources', 'folder'], ['/teacher/assignments', 'Assignments', 'clipboard-list'], ['/teacher/attendance', 'Attendance', 'check-square'], ['/teacher/messages', 'Messages', 'message-square'], ['/teacher/announcements', 'Announcements', 'megaphone'], ['/teacher/settings', 'Profile & Settings', 'settings']];
-const ANAV = [['/admin', 'Dashboard', 'home'], ['/admin/enrolments', 'Enrolments', 'check-square'], ['/admin/classes', 'Classes', 'calendar'], ['/admin/courses', 'Courses', 'book-open'], ['/admin/teachers', 'Teachers', 'graduation-cap'], ['/admin/families', 'Parents & Children', 'users'], ['/admin/invoices', 'Invoices & Payments', 'credit-card'], ['/admin/resources', 'Learning Resources', 'folder'], ['/admin/announcements', 'Announcements', 'megaphone'], ['/admin/content', 'Content', 'file-text'], ['/admin/support', 'Support Queue', 'headset'], ['/admin/reports', 'Reports & Export', 'bar-chart'], ['/admin/setup', 'Setup & Integrations', 'key'], ['/admin/moderators', 'Moderators', 'shield-check']];
+const ANAV = [['/admin', 'Dashboard', 'home'], ['/admin/enrolments', 'Enrolments', 'check-square'], ['/admin/classes', 'Classes', 'calendar'], ['/admin/courses', 'Courses', 'book-open'], ['/admin/teachers', 'Teachers', 'graduation-cap'], ['/admin/families', 'Parents & Children', 'users'], ['/admin/invoices', 'Invoices & Payments', 'credit-card'], ['/admin/resources', 'Learning Resources', 'folder'], ['/admin/announcements', 'Announcements', 'megaphone'], ['/admin/content', 'Content', 'file-text'], ['/admin/support', 'Support Queue', 'headset'], ['/admin/reports', 'Reports', 'bar-chart'], ['/admin/setup', 'Settings', 'settings'], ['/admin/moderators', 'Moderators', 'shield-check']];
 /* Moderator accounts only see the admin areas they've been given. 'owner' = the main admin only. */
-const ADMIN_PERM_LABELS = { enrolments: 'Enrolments & one-to-one requests', classes: 'Classes & lesson settings', courses: 'Courses & prices', teachers: 'Teachers', wages: 'Teacher wages', families: 'Parents & children (incl. deleting)', invoices: 'Invoices & payments', resources: 'Learning resources', announcements: 'Announcements', content: 'Website content (FAQs, testimonials)', support: 'Support queue & parent messages', reports: 'Reports & export', setup: 'Setup & integrations, site details' };
+const ADMIN_PERM_LABELS = { enrolments: 'Enrolments & one-to-one requests', classes: 'Classes & lesson settings', courses: 'Courses & prices', teachers: 'Teachers', wages: 'Teacher wages', families: 'Parents & children (incl. deleting)', invoices: 'Invoices & payments', resources: 'Learning resources', announcements: 'Announcements', content: 'Website content (FAQs, testimonials)', support: 'Support queue & parent messages', reports: 'Reports & export', setup: 'Settings: website details, discounts, emails' };
 const ANAV_PERM = { '/admin/enrolments': 'enrolments', '/admin/classes': 'classes', '/admin/courses': 'courses', '/admin/teachers': ['teachers', 'wages'], '/admin/families': 'families', '/admin/invoices': 'invoices', '/admin/resources': 'resources', '/admin/announcements': 'announcements', '/admin/content': 'content', '/admin/support': 'support', '/admin/reports': 'reports', '/admin/setup': 'setup', '/admin/moderators': 'owner', '/admin/message-new': 'support' };
 function canAdmin(perm) {
   const u = me(); if (!u || u.role !== 'admin') return false;
@@ -92,7 +92,7 @@ function topbar(out, u, kind) {
   <a class="ibtn" href="#${msgP}" aria-label="Messages${mm ? ', ' + mm + ' unread' : ''}">${ic('mail')}${mm ? h`<span class="b">${mm}</span>` : ''}</a>
   ${kind === 'parent' ? h`<a class="ibtn" href="#/my-mea/support" aria-label="Help and support">${ic('help-circle')}</a>` : ''}
   <div class="menu"><button class="who-btn" data-act="toggleMenu" aria-haspopup="true" aria-expanded="false">${avatar(u.name, 0)}<span class="nm"><small>${kind === 'parent' ? 'Welcome,' : kind === 'admin' && u.mod ? 'Moderator' : cap(kind)}</small><b>${u.name}</b></span>${ic('chevron-down')}</button>
-  <div class="menu-pop">${kind === 'parent' ? h`<a href="#/my-mea/settings">${ic('settings')}Account Settings</a><a href="#/my-mea/support">${ic('help-circle')}Help &amp; Support</a>` : h`<a href="#/">${ic('globe')}View public website</a>`}<button data-act="signOut">${ic('log-out')}Sign out</button></div></div></header>`;
+  <div class="menu-pop">${kind === 'parent' ? h`<a href="#/my-mea/settings">${ic('settings')}Account Settings</a><a href="#/my-mea/support">${ic('help-circle')}Help &amp; Support</a>` : kind === 'admin' ? h`<a href="#/admin/account">${ic('user')}My account</a>` : ''}<a href="#/">${ic('globe')}View public website</a><button data-act="signOut">${ic('log-out')}Sign out</button></div></div></header>`;
 }
 function shellApp(out, u, path, kind) {
   const nav = kind === 'parent' ? PNAV : kind === 'teacher' ? TNAV : ANAV.filter(([p]) => !ANAV_PERM[p] || canAdmin(ANAV_PERM[p]));
@@ -185,5 +185,16 @@ function onChange(e) {
 }
 document.addEventListener('input', onChange); document.addEventListener('change', onChange);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { closePops(); const d = $('#drawer'); if (d) d.classList.remove('open'); } });
-window.addEventListener('hashchange', () => render());
+// Going to another page (or pressing Back) closes any open pop-up, unless the pop-up was
+// opened as part of that same navigation (e.g. a message shown right after a redirect).
+window.addEventListener('hashchange', () => { const d = $('#modal'); if (d && d.open && Date.now() - (window.modalOpenedAt || 0) > 500) d.close(); render(); });
 window.addEventListener('scroll', onScroll, { passive: true });
+
+/* askReason() (core.js) form handlers */
+Forms.reasonGo = (f, v) => {
+  const reason = (v.reason || '').trim(), e = {};
+  if (!f.dataset.opt && !reason) e.reason = 'Please add a reason.'; if (f.dataset.date && !v.date) e.date = 'Choose a date.';
+  if (!showErrors(f, e)) return;
+  const res = reasonResolve; reasonResolve = null; closeModal(); if (res) res(f.dataset.date ? { reason, date: v.date } : reason);
+};
+Actions.reasonCancel = () => { const res = reasonResolve; reasonResolve = null; closeModal(); if (res) res(null); };

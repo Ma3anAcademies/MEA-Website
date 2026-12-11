@@ -101,7 +101,7 @@ function relDay(iso) { const t = todayISO(), n = daysBetween(t, iso); return n =
 function fmtTime(t) { const [hh, mm] = t.split(':').map(Number); const ap = hh >= 12 ? 'pm' : 'am'; return `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, '0')}${ap}`; }
 const fmtRange = (a, b) => `${fmtTime(a)} – ${fmtTime(b)}`;
 const toMin = t => { const [a, b] = t.split(':').map(Number); return a * 60 + b; };
-const money = n => '£' + (Math.round(n * 100) / 100).toLocaleString('en-GB', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+const money = n => (n < 0 ? '−' : '') + '£' + (Math.round(Math.abs(n) * 100) / 100).toLocaleString('en-GB', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
 function ago(iso) { const n = daysBetween(iso, todayISO()); return n <= 0 ? 'Today' : n === 1 ? 'Yesterday' : n < 7 ? `${n} days ago` : fmtDate(iso, 'dm'); }
 
 /* ---- persistent store (localStorage, guarded – falls back to memory) ---- */
@@ -152,11 +152,23 @@ function toast(msg) {
   t.innerHTML = ic('check-circle').s + '<span></span>'; $('span', t).textContent = msg;
   t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3400);
 }
-function openModal({ title, body, foot }) {
-  const d = $('#modal'); d.innerHTML = val(h`<div class="dh"><h2 id="modal-t">${title}</h2><button class="ibtn" data-act="closeModal" aria-label="Close dialog">${ic('x')}</button></div><div class="db">${body}</div>${foot ? h`<div class="df">${foot}</div>` : ''}`);
+function openModal({ title, body, foot, wide }) {
+  window.modalOpenedAt = Date.now(); const d = $('#modal'); d.classList.toggle('modal-wide', !!wide); d.innerHTML = val(h`<div class="dh"><h2 id="modal-t">${title}</h2><button class="ibtn" data-act="closeModal" aria-label="Close dialog">${ic('x')}</button></div><div class="db">${body}</div>${foot ? h`<div class="df">${foot}</div>` : ''}`);
   d.setAttribute('aria-labelledby', 'modal-t'); if (!d.open) d.showModal();
 }
 function closeModal() { const d = $('#modal'); if (d && d.open) d.close(); }
+/* Asks admin for a reason before a removal or decline (kept in history / sent to the family).
+   Resolves to the reason text, or null if cancelled. With `date`, resolves to { reason, date }.
+   `optional` lets the reason be left blank. */
+let reasonResolve = null;
+function askReason({ title, intro = '', label = 'Reason', confirm = 'Save', danger = false, optional = false, date = null, ph = '' }) {
+  if (reasonResolve) reasonResolve(null);
+  return new Promise(res => {
+    reasonResolve = res;
+    openModal({ title, body: h`<form data-form="reasonGo" data-opt="${optional ? 1 : ''}" data-date="${date ? 1 : ''}" novalidate>${intro ? h`<p>${intro}</p>` : ''}${date ? fld({ name: 'date', label: date.label, type: 'date', req: 1, value: date.value || '' }) : ''}${fld({ name: 'reason', label, type: 'textarea', rows: 3, req: !optional, ph, full: 1 })}<div class="row" style="margin-top:14px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="reasonCancel">Cancel</button><button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" type="submit">${confirm}</button></div></form>` });
+    const d = $('#modal'); d.addEventListener('close', () => { if (reasonResolve === res) { reasonResolve = null; res(null); } }, { once: true });
+  });
+}
 
 /* ---- reusable components ---- */
 const btn = (label, href, cls = 'btn-primary', icon) => h`<a class="btn ${cls}" href="#${href}">${label}${icon ? ic(icon) : ''}</a>`;

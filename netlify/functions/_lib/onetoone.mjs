@@ -48,3 +48,12 @@ export async function deleteO2OForChild(childId) {
   const all = await listO2O();
   await Promise.all(all.filter((r) => r.childId === childId).map((r) => store().delete(`o:${r.id}`)));
 }
+
+/** Admin: removes a request that's been dealt with (arranged, declined or withdrawn). */
+export async function deleteO2O(id) {
+  const r = await getO2O(id);
+  if (!r) return { error: "That request wasn't found." };
+  if (r.status === "Requested") return { error: "Arrange or decline this request before removing it." };
+  await store().delete(`o:${id}`);
+  return { ok: true };
+}

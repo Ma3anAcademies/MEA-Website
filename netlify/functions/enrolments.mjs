@@ -1,5 +1,5 @@
 import { readToken } from "./_lib/auth.mjs";
-import { listEnrolments, requestEnrolment, setEnrolmentStatus, moveEnrolment, getEnrolment, adminEnrol, setBillingPeriod, markCustomBilled, setEnrolmentFlags } from "./_lib/enrolments.mjs";
+import { listEnrolments, requestEnrolment, setEnrolmentStatus, moveEnrolment, getEnrolment, adminEnrol, setBillingPeriod, markCustomBilled, setEnrolmentFlags, historyEntry } from "./_lib/enrolments.mjs";
 import { listChildren, listAllChildren } from "./_lib/children.mjs";
 import { listClasses, getClass } from "./_lib/classes.mjs";
 import { getCourse } from "./_lib/courses.mjs";
@@ -20,7 +20,7 @@ import { json, err } from "./_lib/http.mjs";
     "Awaiting Payment" — still occupying the seat, just not yet attending —
     until that invoice clears (see markPaid in _lib/invoices.mjs, which flips
     it to Active the moment payment is confirmed, by Stripe or by hand). */
-async function acceptWithFirstPayment(existing, origin) {
+async function acceptWithFirstPayment(existing, origin, meta = {}) {
   const cls = await getClass(existing.classId);
   if (!cls) return { error: "That class could not be found." };
   const course = await getCourse(cls.courseId);
@@ -41,7 +41,7 @@ async function acceptWithFirstPayment(existing, origin) {
     // straight onto the class, and any further lessons in the chosen period are invoiced
     // separately, due after the free lesson.
     const teacher = teachers.find((t) => t.id === cls.teacherId);
-    const { error: statusError } = await setEnrolmentStatus(existing.id, "Active");
+    const { error: statusError } = await setEnrolmentStatus(existing.id, "Active", { ...meta, detail: "Approved — first lesson free" });
     if (statusError) return { error: statusError };
     await setEnrolmentFlags(existing.id, { firstBilled: true, freeLessonApplied: true, ...billedMarks(existing, cls, prices) });
     const rest = Math.max(0, lessons - 1), today = new Date().toISOString().slice(0, 10);
@@ -62,7 +62,7 @@ async function acceptWithFirstPayment(existing, origin) {
   const dueDate = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const { invoice, error } = await createInvoice({ parentId: child.parentId, period: "First payment", dueDate, lines: [{ child: child.first, desc, amount: total }], enrolmentIds: [existing.id] });
   if (error) return { error };
-  const { error: statusError } = await setEnrolmentStatus(existing.id, "Awaiting Payment");
+  const { error: statusError } = await setEnrolmentStatus(existing.id, "Awaiting Payment", { ...meta, detail: "Approved — waiting for first payment" });
   if (statusError) return { error: statusError };
   await setEnrolmentFlags(existing.id, { firstBilled: true, ...billedMarks(existing, cls, prices) });
   if (total <= 0) { await markPaid(child.parentId, invoice.id, { manual: true }); return { enrolment: await getEnrolment(existing.id), invoice: { ...invoice, status: "Paid" } }; }
@@ -70,7 +70,9 @@ async function acceptWithFirstPayment(existing, origin) {
   return { enrolment: await getEnrolment(existing.id), invoice };
 }
 
-const PARENT_ACTIONS = new Set(["stop", "undoStop", "pause", "unpause", "move", "cancelMove"]);
+const PARENT_ACTIONS = new Set(["stop", "undoStop", "move", "cancelMove"]);
+const who = (p) => (p.mod ? p.name || "Moderator" : "Admin");
+const ENDING = new Set(["Withdrawn", "Declined", "Cancelled", "Completed"]);
 const addDays = (iso, n) => { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const NOTICE_DAYS = 7; // the Terms: cancel or pause with 7 days' notice
@@ -97,11 +99,11 @@ export default async (req) => {
   let body; try { body = await req.json(); } catch { return err(400, "Invalid request."); }
 
   if (req.method === "POST") {
-    const opts = { customLessons: body.customLessons, customUntil: body.customUntil, bundleDiscountPct: body.bundleDiscountPct };
+    const opts = { customLessons: body.customLessons, customUntil: body.customUntil, bundleDiscountPct: body.bundleDiscountPct, freeOnly: !!body.freeOnly };
     if (payload.role === "admin") {
       if (!(await adminCan(payload, "enrolments")) && !(await adminCan(payload, "teachers"))) return err(403, "Your account doesn't have access to this area.");
       if (!body.childId || !body.classId) return err(400, "Missing child or class.");
-      const { enrolment, error } = await adminEnrol(body.childId, body.classId, body.billingPeriod, opts);
+      const { enrolment, error } = await adminEnrol(body.childId, body.classId, body.billingPeriod, { ...opts, by: payload.mod ? payload.name || "Moderator" : "Admin", reason: String(body.reason || "").slice(0, 500) });
       if (error) return err(400, error);
       // Arranged one-to-one lessons: same rule as an approved request (first lesson free,
       // or pay the first invoice before starting).
@@ -136,7 +138,7 @@ export default async (req) => {
       // Cancelling a request that hasn't started yet.
       if (!action) {
         if (status !== "Withdrawn" || classId || !["Pending Confirmation", "Waitlisted", "Awaiting Payment"].includes(existing.status)) return err(403, "You can only cancel a request that hasn't started yet.");
-        const r = await setEnrolmentStatus(id, "Withdrawn");
+        const r = await setEnrolmentStatus(id, "Withdrawn", { reason: "Parent cancelled the request", by: "Parent" });
         if (r.error) return err(400, r.error);
         if (existing.status === "Awaiting Payment") await placeFreed(await getClass(existing.classId), origin);
         return json({ enrolment: r.enrolment });
@@ -145,15 +147,15 @@ export default async (req) => {
       if (existing.status !== "Active") return err(400, "This can only be changed for a course your child is attending.");
       const notice = addDays(todayISO(), NOTICE_DAYS);
       let patch, kind, detail;
-      if (action === "stop") { patch = { leaveOn: notice, pause: null }; kind = "stop"; detail = notice; }
-      else if (action === "undoStop") { patch = { leaveOn: null }; kind = "undo"; }
-      else if (action === "pause") {
-        const until = String(body.until || "");
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(until) || until <= notice) return err(400, `Choose a date after ${notice} (pauses start after ${NOTICE_DAYS} days' notice).`);
-        if (until > addDays(notice, 120)) return err(400, "A pause can be up to about 4 months. For longer, stop the course and enrol again later.");
-        patch = { pause: { from: notice, until } }; kind = "pause"; detail = `from ${notice} to ${until}`;
+      // Stopping is a request: MEA approves it (and confirms the last date).
+      if (action === "stop") {
+        if (existing.leaveOn) return err(400, "A leaving date is already set for this course.");
+        patch = { stopRequest: { at: Date.now(), leaveOn: notice, reason: String(body.reason || "").slice(0, 500) } }; kind = "stopRequest"; detail = notice;
       }
-      else if (action === "unpause") { patch = { pause: null }; kind = "undo"; }
+      else if (action === "undoStop") {
+        if (!existing.stopRequest) return err(400, "There's no stop request to cancel. If a leaving date is already set, please message MEA.");
+        patch = { stopRequest: null }; kind = "undo";
+      }
       else if (action === "move") {
         const target = await getClass(body.classId), from = await getClass(existing.classId);
         if (!target || target.id === existing.classId || target.courseId !== from.courseId && !(await sameLevel(target, from))) return err(400, "Choose another time for the same course.");
@@ -170,16 +172,37 @@ export default async (req) => {
 
     if (payload.role !== "admin") return err(403, "Only admin can manage enrolments.");
     if (!(await adminCan(payload, "enrolments"))) return err(403, "Your account doesn't have access to this area.");
+    const by = who(payload), reason = String(body.reason || "").trim().slice(0, 500);
+    // A family asked to stop: approve (sets the leaving date; lessons after it aren't charged) or decline.
+    if (action === "approveStop" || action === "dismissStop") {
+      if (!existing.stopRequest) return err(400, "There's no stop request on this place.");
+      if (action === "dismissStop") {
+        if (!reason) return err(400, "Add a reason for the family.", { field: "reason" });
+        await setEnrolmentFlags(id, { stopRequest: null, history: [...(existing.history || []), historyEntry("Stop declined", { reason, by })] });
+        const e = await getEnrolment(id); await parentChange(e, "stopDeclined", reason, origin);
+        await logAction(payload, "Declined a stop request", `${id}: ${reason}`); return json({ enrolment: e });
+      }
+      const leaveOn = /^\d{4}-\d{2}-\d{2}$/.test(body.leaveOn || "") ? body.leaveOn : existing.stopRequest.leaveOn;
+      await setEnrolmentFlags(id, { leaveOn, stopRequest: null, pause: null, history: [...(existing.history || []), historyEntry("Stop approved", { reason: reason || existing.stopRequest.reason || "Parent asked to stop", by, detail: "last lesson on or before " + leaveOn })] });
+      const e = await getEnrolment(id); await parentChange(e, "stop", leaveOn, origin);
+      await logAction(payload, "Approved a stop request", `${id}: leaving ${leaveOn}${reason ? " — " + reason : ""}`); return json({ enrolment: e });
+    }
+    // Taking off a leaving date that was already approved (the family is staying after all).
+    if (action === "clearLeave") {
+      if (!existing.leaveOn) return err(400, "This place has no leaving date.");
+      await setEnrolmentFlags(id, { leaveOn: null, history: [...(existing.history || []), historyEntry("Leaving date removed", { reason, by })] });
+      await logAction(payload, "Removed a leaving date", `${id}${reason ? ": " + reason : ""}`); return json({ enrolment: await getEnrolment(id) });
+    }
     // Approving a family's request to change class / dismissing it.
     if (action === "approveMove" || action === "dismissMove") {
       if (!existing.moveRequest) return err(400, "There's no class change request on this place.");
-      if (action === "dismissMove") { await setEnrolmentFlags(id, { moveRequest: null }); await logAction(payload, "Declined a class change", id); return json({ enrolment: await getEnrolment(id) }); }
+      if (action === "dismissMove") { await setEnrolmentFlags(id, { moveRequest: null, history: [...(existing.history || []), historyEntry("Class change declined", { reason, by })] }); await logAction(payload, "Declined a class change", `${id}${reason ? ": " + reason : ""}`); return json({ enrolment: await getEnrolment(id) }); }
       const target = await getClass(existing.moveRequest.classId);
       if (!target) return err(404, "That class no longer exists.");
       const filled = (await listEnrolments()).filter((e) => e.classId === target.id && ["Active", "Pending Confirmation", "Awaiting Payment"].includes(e.status)).length;
       if (filled >= target.capacity) return err(400, "That class is full. Increase its capacity first, or decline the request.");
       const from = await getClass(existing.classId);
-      await moveEnrolment(id, target.id); await setEnrolmentFlags(id, { moveRequest: null });
+      await moveEnrolment(id, target.id, { reason: reason || "Parent asked to change class", by }); await setEnrolmentFlags(id, { moveRequest: null });
       const moved = await getEnrolment(id);
       await placeConfirmed(moved, { origin });
       await placeFreed(from, origin);
@@ -188,18 +211,21 @@ export default async (req) => {
     }
     // Accepting a request, or offering a waitlisted child a place.
     if (status === "Active" && ["Pending Confirmation", "Waitlisted"].includes(existing.status) && !classId) {
-      const result = await acceptWithFirstPayment(existing, origin);
+      const result = await acceptWithFirstPayment(existing, origin, { by, reason });
       if (result.error) return err(400, result.error);
       await logAction(payload, "Approved an enrolment", id);
       return json({ enrolment: result.enrolment, invoice: result.invoice, freeLesson: !!result.freeLesson });
     }
+    if (!classId && !billingPeriod && !status) return err(400, "Nothing to change.");
+    // Ending a place, declining a request or moving a child needs a reason, kept in the child's history.
+    if ((classId || ENDING.has(status)) && !reason) return err(400, "Add a reason (it's kept in the child's history).", { field: "reason" });
     const from = classId ? await getClass(existing.classId) : null;
-    const result = classId ? await moveEnrolment(id, classId) : billingPeriod ? await setBillingPeriod(id, billingPeriod) : await setEnrolmentStatus(id, status);
+    const result = classId ? await moveEnrolment(id, classId, { reason, by }) : billingPeriod ? await setBillingPeriod(id, billingPeriod) : await setEnrolmentStatus(id, status, { reason, by });
     if (result.error) return err(400, result.error);
     if (classId) { await setEnrolmentFlags(id, { moveRequest: null }); await placeFreed(from, origin); }
     if (status === "Declined") await placeDeclined(result.enrolment, origin);
     if (status === "Withdrawn" && ["Active", "Awaiting Payment"].includes(existing.status)) await placeEnded(result.enrolment, origin);
-    await logAction(payload, classId ? "Moved a student to another class" : status ? `Set enrolment to ${status}` : "Changed billing", id);
+    await logAction(payload, classId ? "Moved a student to another class" : status ? `Set enrolment to ${status}` : "Changed billing", `${id}${reason ? " — " + reason : ""}`);
     return json({ enrolment: result.enrolment });
   }
   return err(405, "Method not allowed.");

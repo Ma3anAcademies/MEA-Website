@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { getNamedStore, listJSON } from "./store.mjs";
 import { getEnrolment, setEnrolmentStatus } from "./enrolments.mjs";
 import { placeConfirmed } from "./events.mjs";
+import { applyAccountDiscounts, restoreDiscounts } from "./discounts.mjs";
 
 const store = () => getNamedStore("invoices");
 const key = (parentId, id) => `i:${parentId}:${id}`;
@@ -26,12 +27,14 @@ export async function findInvoiceById(id) {
     as soon as this invoice clears — that's the hook that keeps "paid before placed on
     the roster" working whether the payment came in via Stripe or was marked paid by
     hand. */
-export async function createInvoice({ parentId, period, dueDate, lines, discountPct, enrolmentIds }) {
+export async function createInvoice({ parentId, period, dueDate, lines, discountPct, enrolmentIds, accountDiscounts = true }) {
   if (!parentId) return { error: "Missing parent." };
   if (!lines || !lines.length) return { error: "Add at least one line item." };
-  const subtotal = lines.reduce((a, l) => a + Number(l.amount || 0), 0);
-  const discount = discountPct ? Math.round(subtotal * discountPct) / 100 : 0;
   const id = "INV-" + crypto.randomUUID().slice(0, 8).toUpperCase();
+  // Any one-off discount admin put on this family (refer a friend, group of 6) comes off here.
+  if (accountDiscounts) lines = await applyAccountDiscounts(parentId, lines, id);
+  const subtotal = Math.round(lines.reduce((a, l) => a + Number(l.amount || 0), 0) * 100) / 100;
+  const discount = discountPct ? Math.round(subtotal * discountPct) / 100 : 0;
   const invoice = { id, parentId, period, issuedDate: new Date().toISOString().slice(0, 10), dueDate, lines, discountPct: discountPct || 0, subtotal, total: subtotal - discount, status: "Due", paidOn: null, createdAt: Date.now(), ...(enrolmentIds && enrolmentIds.length ? { enrolmentIds } : {}) };
   await store().setJSON(key(parentId, id), invoice);
   return { invoice };
@@ -80,6 +83,7 @@ export async function cancelInvoice(parentId, id, note) {
   if (inv.status !== "Due") return { error: "Only unpaid invoices can be cancelled." };
   const out = { ...inv, status: "Cancelled", cancelledOn: new Date().toISOString().slice(0, 10), note: String(note || "").slice(0, 300) };
   await store().setJSON(key(parentId, id), out);
+  await restoreDiscounts(parentId, id); // a discount used on this invoice goes back on the account
   return { invoice: out };
 }
 /** Admin: record a refund (full or part) on a paid invoice. The money itself is returned

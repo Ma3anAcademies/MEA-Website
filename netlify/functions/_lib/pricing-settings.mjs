@@ -20,6 +20,9 @@ const DEFAULTS = {
   releaseUnpaidDays: 0,                   // free up a held place if its first invoice is this many days overdue (0 = never)
   teachersSeePay: false,                  // teachers see their own hours and pay on their dashboard
   wagesFrom: "timetable",                 // "timetable" (every finished lesson) or "attendance" (lessons with attendance taken)
+  referralDiscount: 5, referralDiscountLabel: "Refer a friend",   // one-off % off a family's next invoice, added by admin
+  groupDiscount: 50, groupDiscountLabel: "Group of 6",             // likewise, for a family who brings a group of 6
+  groupDiscountInfo: "For a family who brings a group of 6 students to MEA.",
 };
 
 /** Server-side settings shared by every visitor: lesson prices and discounts, plus
@@ -72,6 +75,11 @@ export async function savePricing(body) {
     releaseUnpaidDays: body.releaseUnpaidDays !== undefined ? num(Math.round(body.releaseUnpaidDays), 0, 60) ?? 0 : cur.releaseUnpaidDays || 0,
     teachersSeePay: body.teachersSeePay !== undefined ? !!body.teachersSeePay : !!cur.teachersSeePay,
     wagesFrom: body.wagesFrom !== undefined ? (body.wagesFrom === "attendance" ? "attendance" : "timetable") : cur.wagesFrom || "timetable",
+    referralDiscount: body.referralDiscount !== undefined ? num(body.referralDiscount, 0, 100) ?? cur.referralDiscount : cur.referralDiscount,
+    referralDiscountLabel: body.referralDiscountLabel !== undefined ? String(body.referralDiscountLabel).trim().slice(0, 40) || "Refer a friend" : cur.referralDiscountLabel,
+    groupDiscount: body.groupDiscount !== undefined ? num(body.groupDiscount, 0, 100) ?? cur.groupDiscount : cur.groupDiscount,
+    groupDiscountLabel: body.groupDiscountLabel !== undefined ? String(body.groupDiscountLabel).trim().slice(0, 40) || "Group of 6" : cur.groupDiscountLabel,
+    groupDiscountInfo: body.groupDiscountInfo !== undefined ? String(body.groupDiscountInfo).trim().slice(0, 300) : cur.groupDiscountInfo,
     updatedAt: Date.now(),
   };
   await store().setJSON(KEY, next);
@@ -83,4 +91,5 @@ export const SETTING_PERMS = {
   levelPrices: "courses", multiCourseLessons: "setup", multiCourseDiscount: "setup", siblingDiscount: "setup",
   o2oSlots: "classes", lessonLength: "classes", minStudents: "classes", billingMonthStart: "invoices", wageMonthStart: "wages",
   holidays: "classes", autoInvoices: "invoices", releaseUnpaidDays: "invoices", teachersSeePay: "wages", wagesFrom: "wages",
+  referralDiscount: "setup", referralDiscountLabel: "setup", groupDiscount: "setup", groupDiscountLabel: "setup", groupDiscountInfo: "setup",
 };

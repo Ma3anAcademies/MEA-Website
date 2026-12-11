@@ -41,6 +41,7 @@ function mirrorSignedInUser(u) {
   // Moderators sign in as admin, limited to the areas in `perms` (the main admin has no limits).
   if (u.role === 'admin') { extra.mod = !!u.mod; extra.perms = u.mod ? (u.perms || []) : null; }
   if (u.role === 'teacher') { extra.availability = u.availability || []; extra.hourlyRate = u.hourlyRate; }
+  if (u.role === 'parent') extra.myDiscounts = u.discounts || [];   // one-off discounts waiting for their next invoice
   if (!local) { local = { id: u.id, role: u.role, name: u.name, email: u.email || '', phone: u.phone || '', verified: true, notify: { email: true, messages: true, reminders: true, announcements: true }, created: todayISO(), live: true, ...extra }; S.users.push(local); }
   else Object.assign(local, { name: u.name, email: u.email || local.email, phone: u.phone || local.phone, live: true, ...extra });
   S.session = local.id; save();
@@ -53,7 +54,7 @@ async function mirrorChildrenFromServer(parentId) {
   S.children = S.children.filter(c => c.parentId !== parentId || !c.live || serverIds.has(c.id));
   (r.data.children || []).forEach(c => {
     let local = S.children.find(x => x.id === c.id);
-    const row = { id: c.id, parentId, first: c.first, last: c.last, sys: c.sys, stage: c.stage, dob: c.dob || '', school: c.school || '', status: c.status || 'Active', live: true };
+    const row = { id: c.id, parentId, first: c.first, last: c.last, sys: c.sys, stage: c.stage, dob: c.dob || '', school: c.school || '', status: c.status || 'Active', removalRequest: c.removalRequest || null, live: true };
     if (local) Object.assign(local, row); else S.children.push(row);
   });
   save();
@@ -84,7 +85,7 @@ async function mirrorPricing() {
   const r = await api('pricing');
   if (!r.ok || !r.data.pricing) return;
   const p = r.data.pricing, patch = { levelPrices: p.levelPrices || {} };
-  ['multiCourseLessons', 'multiCourseDiscount', 'siblingDiscount', 'o2oSlots', 'lessonLength', 'minStudents', 'billingMonthStart', 'wageMonthStart', 'holidays', 'autoInvoices', 'releaseUnpaidDays', 'teachersSeePay', 'wagesFrom'].forEach(k => { if (p[k] != null) patch[k] = p[k]; });
+  ['multiCourseLessons', 'multiCourseDiscount', 'siblingDiscount', 'o2oSlots', 'lessonLength', 'minStudents', 'billingMonthStart', 'wageMonthStart', 'holidays', 'autoInvoices', 'releaseUnpaidDays', 'teachersSeePay', 'wagesFrom', 'referralDiscount', 'referralDiscountLabel', 'groupDiscount', 'groupDiscountLabel', 'groupDiscountInfo'].forEach(k => { if (p[k] != null) patch[k] = p[k]; });
   S.settings = { ...S.settings, ...patch }; applySiteSettings(); save();
 }
 /** One-to-one lesson requests: a parent's own, or all of them for admin. */
@@ -113,7 +114,8 @@ async function syncCatalog(user) {
   const t = await api('teachers');
   // Sample (demo) teachers are gone, so anything not on the real list is dropped here too.
   if (t.ok) { const real = new Set(t.data.teachers.map(x => x.id)); S.users = S.users.filter(x => x.role !== 'teacher' || real.has(x.id) || x.id === S.session); }
-  if (t.ok) S.users = mergeAdditive(S.users, t.data.teachers, x => ({ id: x.id, role: 'teacher', name: x.name, email: x.email || '', subjects: x.subjects || '', levels: x.levels || '', boards: x.boards || '', qual: x.qual || '', bio: x.bio || '', publish: !!x.publish, notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(x.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
+  // The public list has no emails (privacy), so keep any email we already know, e.g. the signed-in teacher's own.
+  if (t.ok) S.users = mergeAdditive(S.users, t.data.teachers, x => ({ id: x.id, role: 'teacher', name: x.name, email: x.email || (S.users.find(y => y.id === x.id) || {}).email || '', subjects: x.subjects || '', levels: x.levels || '', boards: x.boards || '', qual: x.qual || '', bio: x.bio || '', publish: !!x.publish, notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(x.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
   save();
 }
 
@@ -122,7 +124,7 @@ async function mirrorEnrolments(user) {
   if (user && (user.role === 'parent' || user.role === 'admin')) await mirrorO2O();
   const r = await api('enrolments');
   if (!r.ok) return;
-  S.enrolments = mergeLive(S.enrolments, r.data.enrolments, e => ({ id: e.id, childId: e.childId, classId: e.classId, status: e.status, billingPeriod: e.billingPeriod, customLessons: e.customLessons, customUntil: e.customUntil, bundleDiscountPct: e.bundleDiscountPct, leaveOn: e.leaveOn || '', pause: e.pause || null, moveRequest: e.moveRequest || null, freeLessonApplied: !!e.freeLessonApplied, created: new Date(e.created).toISOString().slice(0, 10), live: true }));
+  S.enrolments = mergeLive(S.enrolments, r.data.enrolments, e => ({ id: e.id, childId: e.childId, classId: e.classId, status: e.status, billingPeriod: e.billingPeriod, customLessons: e.customLessons, customUntil: e.customUntil, bundleDiscountPct: e.bundleDiscountPct, leaveOn: e.leaveOn || '', pause: e.pause || null, moveRequest: e.moveRequest || null, stopRequest: e.stopRequest || null, freeLessonApplied: !!e.freeLessonApplied, freeOnly: !!e.freeOnly, history: e.history || [], activeFrom: e.activeFrom || '', endedOn: e.endedOn || '', endReason: e.endReason || '', pastClassIds: e.pastClassIds || [], billedMonths: e.billedMonths || [], created: new Date(e.created).toISOString().slice(0, 10), createdAt: e.created, live: true }));
   save();
 }
 
@@ -159,9 +161,9 @@ async function mirrorDirectory(user) {
   // Accounts deleted elsewhere disappear here too (the admin's own record always stays).
   const realP = new Set(r.data.parents.map(p => p.id));
   S.users = S.users.filter(x => x.role !== 'parent' || !x.live || realP.has(x.id));
-  S.users = mergeAdditive(S.users, r.data.parents, p => ({ id: p.id, role: 'parent', name: p.name, email: p.email || '', phone: p.phone || '', verified: p.verified !== false, invitedAt: p.invitedAt || null, notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(p.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
+  S.users = mergeAdditive(S.users, r.data.parents, p => ({ id: p.id, role: 'parent', name: p.name, email: p.email || '', phone: p.phone || '', verified: p.verified !== false, invitedAt: p.invitedAt || null, notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(p.createdAt || Date.now()).toISOString().slice(0, 10), live: true , discounts: p.discounts || []}));
   S.users = mergeAdditive(S.users, r.data.teachers || [], t => ({ id: t.id, role: 'teacher', name: t.name, email: t.email || '', subjects: t.subjects || '', levels: t.levels || '', qual: t.qual || '', bio: t.bio || '', publish: !!t.publish, availability: t.availability || [], ...(t.hourlyRate != null ? { hourlyRate: +t.hourlyRate || 0 } : {}), notify: { email: true, messages: true, reminders: true, announcements: true }, created: new Date(t.createdAt || Date.now()).toISOString().slice(0, 10), live: true }));
-  S.children = mergeLive(S.children, r.data.children, c => ({ id: c.id, parentId: c.parentId, first: c.first, last: c.last, sys: c.sys, stage: c.stage, dob: c.dob || '', school: c.school || '', status: c.status || 'Active', live: true }));
+  S.children = mergeLive(S.children, r.data.children, c => ({ id: c.id, parentId: c.parentId, first: c.first, last: c.last, sys: c.sys, stage: c.stage, dob: c.dob || '', school: c.school || '', status: c.status || 'Active', removalRequest: c.removalRequest || null, createdAt: c.createdAt || null, live: true }));
   save();
 }
 
@@ -292,7 +294,7 @@ async function mirrorThreadMessages(threadId) {
 const mapInvoice = x => ({ id: x.id, parentId: x.parentId, period: x.period, issued: x.issuedDate, due: x.dueDate, status: x.status, paidOn: x.paidOn, discountPct: x.discountPct, lines: (x.lines || []).map(l => ({ child: l.child, desc: l.desc, amt: l.amount })), enrolmentIds: x.enrolmentIds || [], refunds: x.refunds || [], note: x.note || '', cancelledOn: x.cancelledOn || '', live: true });
 /** Reads a real <input type=file>'s chosen file and uploads it through whichever
     storage provider admin has active (Netlify by default, or Drive/OneDrive/GitHub
-    once connected in Admin → Setup & Integrations) — the caller never needs to know
+    once connected in Admin → Settings) — the caller never needs to know
     which one is active. */
 function readFileAsBase64(file) {
   return new Promise((resolve, reject) => {

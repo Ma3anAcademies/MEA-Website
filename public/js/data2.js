@@ -46,7 +46,7 @@ function buildSeed() {
     attendance: [], assessments: [], announcements: [], notifications: [], threads: [], invoices: [], faqs: [], enquiries: [], o2o: [],
     stories: STORIES.map(x => ({ ...x, pub: true })), testimonials: [], storiesShown: false, legal: {},
     off: { levels: [], subjects: [] }, siteNotice: `${term.season} term classes are open for enrolment. Places are limited in some classes.`, finder: { system: '', year: '', subject: '' },
-    /* Editable in Admin → Setup & Integrations → Site Details. Starts as a copy of the SITE
+    /* Editable in Admin → Settings → Discounts. Starts as a copy of the SITE
        defaults in core.js so nothing changes until an admin actually saves an edit. */
     settings: JSON.parse(JSON.stringify(SITE)),
     backend: { supabaseUrl: '', supabaseAnonKey: '' } // set automatically once a backend is detected; never edited directly

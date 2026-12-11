@@ -34,7 +34,7 @@ Parents can choose which child they are viewing with the child picker at the top
 
 MANAGING CHILDREN
 Add another child any time (My Children > Add Child); contact details are reused. Edit a child's name, school year (e.g. when they move up a year), date of birth or school from My Children > the child's profile > Edit. The education system (England/Wales/NI or Scotland) can't be changed there; contact the team if it was chosen wrongly.
-Removing a child: My Children > the child's profile > "Remove [name] from my account". This removes the profile, their class places and one-to-one requests straight away and can't be undone; paid invoices are kept as records. To stop just one course instead, see Cancelling below.
+Removing a child: My Children > the child's profile > "Ask to remove [name]" (a reason is optional). It's a request: once MEA approves it, the profile, class places and one-to-one requests are removed (paid invoices are kept as records). The parent can cancel the request until then. To stop just one course instead, see Cancelling below.
 
 PAYING AND FEES
 Pay at My MEA > Payments. Invoices are listed with their status (Due or Paid); open one (View Invoice) to see the breakdown and pay. Card payments are processed securely by Stripe when online payment is switched on. Bank transfer or other methods can be arranged by contacting MEA, and MEA marks the invoice as paid when the money arrives. Do not send card details in chat.
@@ -47,10 +47,16 @@ Cancelled lessons and holidays: if MEA cancels a lesson, the family is notified 
 
 CANCELLING, PAUSING, CHANGING, REFUNDS
 Cancelling a request that is still Pending Confirmation, Waitlisted or Awaiting Payment: My MEA > My Courses > open the course > "Cancel this request" (this also releases the held seat).
-Stopping an active course: My Courses > open the course > Make a change > "Stop this course". With the 7 days' notice in the Terms, the last lesson is on or before the date 7 days from today; lessons after that aren't charged, and the parent can press "Keep [child] on this course" before then to undo it. MEA is told automatically.
-Pausing: same place > "Pause", then choose the date lessons start again (up to about 4 months). The pause starts 7 days from today; there are no lessons or charges while paused and the place is kept. "Cancel the pause" undoes it.
+Stopping an active course: My Courses > open the course > Make a change > "Request to stop" (a reason is optional). It is a request: MEA approves it and confirms the last lesson date (with the 7 days' notice in the Terms, on or before 7 days from the request); lessons after that date aren't charged. Until MEA decides, the parent can press "Cancel stop request". There is no pause option any more; to take a break, request to stop and enrol again later, or message MEA.
 Changing class time: same place > "Change class time" and choose another class of the same subject and level that has space. It is a request: MEA confirms it, then the child is moved. "Cancel class change" withdraws the request. If no other time is listed, contact support (Timetable / class changes topic).
+Courses booked for a set number of lessons (or until a date), including "Free lesson", end by themselves once the last booked lesson has happened; the course then shows as Completed and the family can enrol again any time.
 Refunds: the full refund wording is being finalised by MEA, so do not promise a refund. Direct the parent to contact the team with the invoice details.
+
+BILLING CHOICES WHEN ENROLLING
+Pay monthly (the lessons left in the current billing month; if fewer than 2 lessons are left this month, the first monthly payment covers the rest of this month and all of next month, and it says so), Pay termly (to the end of term), Custom (an exact number of lessons or every lesson until a date), and, when the child's first lesson with that teacher is free, "Free lesson": just that one free lesson, £0, nothing to pay. After a free lesson the family can enrol again for more.
+
+DISCOUNTS
+Sibling discount and multi-course discount apply automatically. MEA can also add a one-off "Refer a friend" discount (5% by default) or a "Group of 6" discount (50% by default) to a family's account; each comes off the family's next invoice once. A family with a discount waiting sees it on their Payments page. To ask about these, message MEA.
 
 TRIAL LESSONS
 There are no separate trial classes. Instead the first lesson with each teacher is free (see above), which works as a trial.

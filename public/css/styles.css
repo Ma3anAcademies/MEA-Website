@@ -572,6 +572,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:.92rem}
 .pick button{text-align:left;background:#fff;border:2px solid var(--line);border-radius:14px;padding:14px 16px;min-height:64px;font-weight:600;color:var(--deep)}
 .pick button small{display:block;font-weight:400;color:var(--muted)}
 .pick button[aria-pressed=true]{border-color:var(--blue-d);background:var(--blue-50)}
+.pick button.pick-free{border-color:#bfe5cd;background:#f2fbf5}.pick button.pick-free .ic,.pick button.pick-free svg{color:#178a4c;width:16px;height:16px;vertical-align:-3px;margin-right:4px}
+.pick button.pick-free[aria-pressed=true]{border-color:#178a4c;background:#e3f6ea}
 
 /* week timetable */
 .wk{display:grid;grid-template-columns:54px repeat(7,minmax(0,1fr));background:#fff;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
@@ -759,3 +761,21 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px}
   .panel.print-area { box-shadow: none !important; border: 0 !important; max-width: none !important; }
   a[href^="#/my-mea/payments"] { display: none !important; }
 }
+
+/* Wider dialog (enrolment details) and history lists */
+dialog#modal.modal-wide{max-width:min(940px,calc(100vw - 32px))}
+.h3s{font-size:.95rem;margin:4px 0 8px;color:var(--deep)}
+ol.hist{list-style:none;padding:0;margin:0;border-left:2px solid var(--line)}
+ol.hist li{padding:4px 0 8px 12px;position:relative}
+ol.hist li::before{content:"";position:absolute;left:-6px;top:9px;width:10px;height:10px;border-radius:50%;background:var(--blue-d)}
+
+/* Reports charts */
+.chart-fig{margin:0}.chart-fig figcaption{font-weight:700;color:var(--deep);margin-bottom:8px}
+svg.chart{width:100%;height:auto;display:block}svg.chart .grid{stroke:#e8edf3;stroke-width:1}svg.chart .axis{stroke:#9aa8b8;stroke-width:1}
+svg.chart .tick{font-size:14px;fill:#5A6E85}svg.chart path[data-tip]:hover{opacity:.85}
+.legend{display:flex;gap:14px;font-size:.82rem;color:var(--muted);margin-bottom:6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.hbars{display:grid;gap:6px}.hb{display:grid;grid-template-columns:minmax(90px,38%) 1fr auto;gap:10px;align-items:center;font-size:.86rem;padding:2px 0}
+.hb-l{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}.hb-t{background:#eef2f6;border-radius:4px;height:12px;overflow:hidden}.hb-f{display:block;height:100%;border-radius:4px}.hb-v{font-variant-numeric:tabular-nums;color:var(--ink);min-width:3ch;text-align:right}
+.chart-tip{position:fixed;z-index:1000;background:#0f2238;color:#fff;font-size:.8rem;padding:6px 9px;border-radius:8px;pointer-events:none;max-width:280px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
+.rep-filters{flex-wrap:wrap;gap:12px}.rep-filters .field{min-width:150px}
+.rep-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:18px;margin-top:6px}

@@ -54,7 +54,7 @@ export async function getParentByEmail(email) {
 
 /** Admin-only: every parent account, without password fields. */
 export async function listAllParents() {
-  return (await listJSON(store(), "a:")).map((v) => ({ id: v.id, name: v.name, email: v.email, phone: v.phone, whatsapp: v.whatsapp || "", createdAt: v.createdAt, verified: v.verified, invitedAt: v.invitedAt || null }));
+  return (await listJSON(store(), "a:")).map((v) => ({ id: v.id, name: v.name, email: v.email, phone: v.phone, whatsapp: v.whatsapp || "", createdAt: v.createdAt, verified: v.verified, invitedAt: v.invitedAt || null, discounts: v.discounts || [] }));
 }
 
 export async function changeParentPassword(id, current, next) {
@@ -198,4 +198,13 @@ export async function createSetupToken(parentId) {
   await tokenStore().setJSON(`rtok:${token}`, { parentId, expires: Date.now() + SETUP_TTL_MS, setup: true });
   await putAccount({ ...a, invitedAt: Date.now() });
   return { account: a, token };
+}
+
+/** Saves extra fields on a parent account (discounts, removal requests …). Never touches sign-in fields. */
+export async function updateParentFields(id, patch) {
+  const a = await getAccount(id); if (!a) return { error: "That parent account wasn't found." };
+  const { salt, hash, epoch, email, id: _i, ...safe } = patch || {};
+  const updated = { ...a, ...safe };
+  await putAccount(updated);
+  return { account: updated };
 }

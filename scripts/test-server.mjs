@@ -121,6 +121,14 @@ http
       } catch (e) { console.error(e); res.writeHead(500).end(String(e)); }
       return;
     }
+    // Test-only: backdate a place so the daily job's "booked lessons finished" rule can be checked.
+    if (url.pathname === "/__test/enrolment-flags" && req.method === "POST") {
+      const body = await new Promise((ok) => { let d = ""; req.on("data", (c) => (d += c)); req.on("end", () => ok(JSON.parse(d || "{}"))); });
+      const { setEnrolmentFlags, getEnrolment } = await import(pathToFileURL(path.join(fnDir, "_lib/enrolments.mjs")).href);
+      await setEnrolmentFlags(body.id, body.flags || {});
+      res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(await getEnrolment(body.id)));
+      return;
+    }
     if (url.pathname === "/__test/pushes") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(globalThis.__pushes));

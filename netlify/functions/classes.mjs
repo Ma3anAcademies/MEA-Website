@@ -123,7 +123,7 @@ export default async (req) => {
       const cls = await updateClass(id, { cancelled });
       const co = await getCourse(cls.courseId), title = co ? co.title : "your class";
       const text = `The ${title} lesson on ${fmt(date)} is cancelled${reason ? ` (${String(reason).slice(0, 200)})` : ""}. You won't be charged for it.`;
-      const families = await notifyClassParents(id, { type: "Classes", text, route: "/my-mea/timetable" }, { email: { subject: `Lesson cancelled: ${title}, ${fmt(date)}`, heading: "Lesson cancelled", paragraphs: [text], button: { label: "View timetable" } }, origin });
+      const families = await notifyClassParents(id, { type: "Classes", text, route: "/my-mea/timetable" }, { kind: "lessonCancelled", email: { subject: `Lesson cancelled: ${title}, ${fmt(date)}`, heading: "Lesson cancelled", paragraphs: [text], button: { label: "View timetable" } }, origin });
       if (cls.teacherId) { const t = await getTeacher(cls.teacherId); if (t) await pushTo(t.id, { title: "Lesson cancelled", body: `${title} on ${fmt(date)}${reason ? ` (${reason})` : ""}`, url: "/#/teacher/timetable" }); if (t && t.email) await sendNotice({ to: t.email, name: t.name, subject: `Lesson cancelled: ${title}, ${fmt(date)}`, heading: "Lesson cancelled", paragraphs: [`Your ${title} lesson on ${fmt(date)} has been cancelled${reason ? ` (${reason})` : ""}. It won't count towards your hours.`] }); }
       await logAction(payload, "Cancelled a lesson", `${title} on ${date}`);
       return json({ class: cls, families });
@@ -132,6 +132,12 @@ export default async (req) => {
       const cls = await updateClass(id, { cancelled: (before.cancelled || []).filter((c) => c.date !== patch.restoreLesson) });
       await logAction(payload, "Restored a cancelled lesson", `${id} on ${patch.restoreLesson}`);
       return json({ class: cls });
+    }
+    // Changing a class's teacher needs a reason; the class keeps a record of its past teachers.
+    const reason = String(patch.reason || "").trim().slice(0, 500); delete patch.reason;
+    if (payload.role === "admin" && patch.teacherId !== undefined && patch.teacherId !== (before.teacherId || "")) {
+      if (before.teacherId && !reason) return err(400, "Add a reason for changing the teacher (it's kept in the class history).", { field: "reason" });
+      patch.teacherHistory = [...(before.teacherHistory || []), { at: Date.now(), from: before.teacherId || "", to: patch.teacherId || "", reason, by: payload.mod ? payload.name || "Moderator" : "Admin" }];
     }
     for (const k of ["startDate", "endDate"]) if (patch[k] !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(patch[k])) return err(400, "Enter valid start and end dates.");
     if ((patch.startDate || before.startDate) > (patch.endDate || before.endDate)) return err(400, "The end date must be after the start date.");
@@ -144,7 +150,7 @@ export default async (req) => {
     const cls = await updateClass(id, patch);
     if (!cls) return err(404, "Class not found.");
     if (patch.teacherId && patch.teacherId !== before.teacherId) await tellTeacher(cls, origin);
-    if (payload.role === "admin") await logAction(payload, "Edited a class", `${id}: ${Object.keys(patch).join(", ")}`);
+    if (payload.role === "admin") await logAction(payload, patch.teacherHistory ? "Changed a class's teacher" : "Edited a class", `${id}: ${Object.keys(patch).filter((k) => k !== "teacherHistory").join(", ")}${reason ? " — " + reason : ""}`);
     return json({ class: cls });
   }
   return err(405, "Method not allowed.");

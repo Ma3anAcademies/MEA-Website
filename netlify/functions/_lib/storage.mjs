@@ -19,7 +19,7 @@ export async function uploadFile({ filename, mime, base64 }) {
   const { provider, credentials } = await getActiveProviderConfig();
   const impl = PROVIDERS[provider] || netlify;
   if (provider !== "netlify" && !impl.configured(credentials)) {
-    return { ok: false, error: `${PROVIDER_NAMES[provider]} is selected as the file storage provider but isn't fully set up yet. Fill in its details in Admin → Setup & Integrations, or switch back to Netlify.` };
+    return { ok: false, error: `${PROVIDER_NAMES[provider]} is selected as the file storage provider but isn't fully set up yet. Fill in its details in Admin → Settings, or switch back to Netlify.` };
   }
   const result = await impl.upload({ filename, mime, buffer, creds: credentials });
   return { ...result, provider };

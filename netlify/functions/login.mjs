@@ -1,3 +1,4 @@
+import { discountsForParent } from "./_lib/discounts.mjs";
 import { verifyParentLogin } from "./_lib/parents.mjs";
 import { verifyTeacherLogin } from "./_lib/teachers.mjs";
 import { adminConfigured, verifyAdminLogin, signToken, sessionCookie, SESSION_SECONDS } from "./_lib/auth.mjs";
@@ -61,7 +62,7 @@ export default async (req, context) => {
   }
   const token = signToken({ role: "parent", id: account.id, name: account.name, email: account.email, epoch: account.epoch, exp: Math.floor(Date.now() / 1000) + SESSION_SECONDS });
   return json(
-    { ok: true, user: { role: "parent", id: account.id, name: account.name, email: account.email, phone: account.phone, whatsapp: account.whatsapp || "" } },
+    { ok: true, user: { role: "parent", id: account.id, name: account.name, email: account.email, phone: account.phone, whatsapp: account.whatsapp || "", discounts: await discountsForParent(account) } },
     200,
     { "set-cookie": sessionCookie(req, token, SESSION_SECONDS) }
   );
