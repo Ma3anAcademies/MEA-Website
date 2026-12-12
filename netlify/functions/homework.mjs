@@ -46,7 +46,7 @@ export default async (req) => {
     if (error) return err(400, error);
     const t = await classTitle(body.classId);
     await notifyClassParents(body.classId, { type: "Homework", text: `New homework: ${homework.title} (${t}).`, route: "/my-mea/homework/" + homework.id },
-      { email: { subject: `New homework: ${homework.title}`, heading: "New homework", paragraphs: [`${homework.title} has been set for ${t}${homework.dueDate ? `, due ${homework.dueDate}` : ""}.`, homework.description || ""], button: { label: "Open homework" } }, pref: "reminders", origin: url.origin });
+      { email: { subject: `New homework: ${homework.title}`, heading: "New homework", paragraphs: [`${homework.title} has been set for ${t}${homework.dueDate ? `, due ${homework.dueDate}` : ""}.`, homework.description || ""], button: { label: "Open homework" } }, pref: "reminders", kind: "homework", origin: url.origin });
     return json({ homework });
   }
   return err(405, "Method not allowed.");

@@ -1,5 +1,5 @@
 import { readToken, adminCan } from "./_lib/auth.mjs";
-import { listO2O, getO2O, createO2O, updateO2O } from "./_lib/onetoone.mjs";
+import { listO2O, getO2O, createO2O, updateO2O, deleteO2O } from "./_lib/onetoone.mjs";
 import { listChildren } from "./_lib/children.mjs";
 import { o2oRequested } from "./_lib/events.mjs";
 import { logAction } from "./_lib/audit.mjs";
@@ -46,6 +46,15 @@ export default async (req) => {
     if (error) return err(400, error);
     await logAction(payload, `One-to-one request: ${request.status}`, request.id);
     return json({ request });
+  }
+  // Admin clears handled requests out of the list (the arranged lesson itself is kept).
+  if (req.method === "DELETE") {
+    if (payload.role !== "admin" || !(await adminCan(payload, "enrolments"))) return err(403, "Only admin can remove requests.");
+    const ids = Array.isArray(body.ids) ? body.ids : [body.id];
+    let removed = 0;
+    for (const id of ids.filter(Boolean).slice(0, 200)) { const r = await deleteO2O(id); if (r.ok) removed++; }
+    await logAction(payload, "Cleared one-to-one requests", `${removed} removed`);
+    return json({ removed });
   }
   return err(405, "Method not allowed.");
 };

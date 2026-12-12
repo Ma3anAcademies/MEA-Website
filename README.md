@@ -42,7 +42,7 @@ completely separately — not just checked in a single tab.
 - **File storage** — homework submissions are actually stored now (previously
   only the filename was recorded), in your choice of Netlify Blobs (default,
   zero setup), Google Drive, OneDrive, or GitHub — switchable any time in
-  Admin → Setup & Integrations, no redeploy needed. See Part 4 below.
+  Admin → Settings, no redeploy needed. See Part 4 below.
 - **Messages** — real conversations between parents and staff/teachers.
 - **The contact form and Help & Support requests** — visible for real in
   Admin → Support Queue.
@@ -113,7 +113,7 @@ self-service sign-up for staff. Then go to **Admin → Classes**, edit a
 class, and assign it to them.
 
 All of the above is also explained inside the site itself, in **Admin →
-Setup & Integrations**, with copy-to-clipboard buttons for the exact values.
+Settings → System** (the folded "Setup guide"), with copy-to-clipboard buttons for the exact values.
 
 ### Trying it without deploying anything
 `npm install` then `npm run preview` runs the whole site locally — public
@@ -207,7 +207,7 @@ Right now this covers one thing: homework submission attachments (lesson
 resources stay as Drive links your teachers paste in, which already works
 with no setup). By default, files are stored in Netlify Blobs — the same
 storage backing everything else, no setup needed. You can switch to your
-own cloud storage instead, in **Admin → Setup & Integrations → File
+own cloud storage instead, in **Admin → Settings → System → File
 storage**, with no redeploy required — it's a runtime setting, not an
 environment variable.
 
@@ -226,7 +226,7 @@ you've explicitly shared with it.
 3. In Google Drive: create (or pick) a folder, share it with that
    `client_email` address (Editor access), and copy the folder's ID from
    its URL (`drive.google.com/drive/folders/`**`THIS_PART`**).
-4. In Admin → Setup & Integrations → File storage → Google Drive, paste in
+4. In Admin → Settings → System → File storage → Google Drive, paste in
    the service account email, the private key (the whole thing, including
    the `BEGIN/END PRIVATE KEY` lines), and the folder ID. Save, then Test
    connection, then Make active.
@@ -242,7 +242,7 @@ of a service account, not your personal Microsoft login.
 4. Get your **Drive ID**: the drive you want to store files in (a
    SharePoint document library or a specific OneDrive) — your IT admin or
    the Graph Explorer tool (`aka.ms/ge`) can find this for you.
-5. In Admin → Setup & Integrations → File storage → OneDrive, paste in the
+5. In Admin → Settings → System → File storage → OneDrive, paste in the
    tenant ID, client ID, client secret, and drive ID. Save, Test, Make
    active.
 
@@ -256,7 +256,7 @@ family-uploaded files.
 2. **Settings → Developer settings → Personal access tokens → Fine-grained
    tokens → Generate new token**, scoped to that one repository, with
    **Contents: Read and write** permission.
-3. In Admin → Setup & Integrations → File storage → GitHub, paste in the
+3. In Admin → Settings → System → File storage → GitHub, paste in the
    owner, repo name, branch, a folder path (e.g. `uploads`), and the token.
    Save, Test, Make active.
 
@@ -267,7 +267,7 @@ when saving keeps the existing value rather than clearing it.
 ## Editing content
 
 Almost everything is editable from the Admin portal, no redeploy needed:
-- **Setup & Integrations** — phone, email, WhatsApp, hours, social links,
+- **Settings** — phone, email, WhatsApp, hours, social links,
   sibling discount, the "preview build" footer note
 - **Courses / Classes** — add, edit, or hide real courses and classes
 - **Enrolments** — approve, decline, waitlist, move class
@@ -330,7 +330,7 @@ README.md                    this file
 
 The site is an installable app (no app store needed). On a phone, parents open meatuition.org.uk and add it to the home screen: iPhone via Safari → Share → Add to Home Screen; Android via Chrome → ⋮ → Install app (My MEA also shows a "Get the MEA app" banner on phones). It opens full-screen with the MEA icon, straight into My MEA, and always shows the latest version of the site.
 
-Phone notifications: each person switches them on per device in Settings → Notifications → Phone notifications (admin: Setup & Integrations). Parents get alerts for messages, lesson reminders, homework, cancelled lessons, invoices and reminders, and enrolment updates; teachers for messages, new students, class changes and tomorrow's lessons; admin and moderators for messages and new requests. Tapping one opens the right page. On iPhone this needs iOS 16.4+ and the Home Screen app. There's nothing to set up: the site's notification keys are created automatically the first time they're needed. (Optional: set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` to use your own.)
+Phone notifications: each person switches them on per device in Settings → Notifications → Phone notifications (admin: My account, from the name menu). Parents get alerts for messages, lesson reminders, homework, cancelled lessons, invoices and reminders, and enrolment updates; teachers for messages, new students, class changes and tomorrow's lessons; admin and moderators for messages and new requests. Tapping one opens the right page. On iPhone this needs iOS 16.4+ and the Home Screen app. There's nothing to set up: the site's notification keys are created automatically the first time they're needed. (Optional: set `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` to use your own.)
 
 Files: `public/manifest.webmanifest`, `public/sw.js`, `public/js/app.js`, `netlify/functions/push.mjs`, `netlify/functions/_lib/push.mjs`.
 
@@ -353,7 +353,7 @@ If the domain ever changes, update it in `index.html`, `robots.txt` and `sitemap
 - Have the Privacy Policy, Terms, Cookies and Safeguarding pages reviewed
   by a legal or data-protection adviser. Edit them in Admin → Content →
   Legal pages; each shows a "draft" banner until you tick "Final".
-- Turn off "Show the preview build note" in Admin → Setup & Integrations
+- Turn off "Show the preview build note" in Admin → Settings
   once the content above is replaced.
 - Decide on payments (see "What's real" above) before relying on this for
   real fee collection.
@@ -405,7 +405,7 @@ Admin → Parents & Children → a child's profile: "Remove from course" on any 
 - ends class places once a family's leaving date has passed;
 - if switched on in Admin → Invoices & Payments: creates each family's monthly invoices on the billing-start day, and frees a held place whose first invoice is overdue by the number of days you choose.
 
-Admin → Setup & Integrations shows when it last ran and has a "Run them now" button. Set `SITE_URL` so email links point at your real address.
+Admin → Settings → Notifications & daily tasks shows when it last ran and has a "Run them now" button. Set `SITE_URL` so email links point at your real address.
 
 ## Billing (Admin → Invoices & Payments)
 
@@ -434,3 +434,15 @@ Teachers can start a message to the parents of their students or to the MEA team
 - Reports: enrolments, money (invoiced, paid, refunded by month), class sizes, and an activity log of what each admin/moderator changed.
 - The dashboard refreshes itself every 90 seconds and lists what needs attention (requests, class changes, overdue invoices, unread messages).
 - Admin → Content edits the site details, notice banner, FAQs, testimonials and legal pages for everyone (saved on the server). Announcements reach families in My MEA and by email.
+
+## December update
+
+- **Enrolling:** besides Pay monthly / termly / Custom, a **Free lesson** option appears when the child's first lesson with that teacher is free (just that lesson, £0). If fewer than 2 lessons are left in the month, **Pay monthly** covers the rest of this month plus next month (never 0 lessons). Courses booked for a set number of lessons (including the free lesson) end by themselves after the last one (marked Completed by the daily tasks).
+- **Approving:** Enrolments → "Review & approve" shows everything about a request first: the family, the class, how they chose to pay, whether the first lesson is free, what they'll be charged, and the history.
+- **Requests from families:** stopping a course and removing a child are now requests that admin approves or declines (with a reason sent to the family) in Enrolments → Requests from families. Pausing has been removed.
+- **Reasons and history:** removing a child from a course, declining, moving class, changing a class's teacher, deleting a child, parent or teacher all need a reason. Each place keeps its history; the child's profile shows Course history; each class (Classes → Edit) shows current and past students and teacher changes.
+- **Discounts:** Settings → Discounts sets the sibling, multi-course, "Refer a friend" (5%) and "Group of 6" (50%) discounts. Add the last two to a family in Parents & Children → parent → Discounts; each comes off their next invoice once (and goes back on if that invoice is cancelled).
+- **Emails to parents:** Settings → Emails to parents switches each kind of email on or off for everyone.
+- **Settings** (was Setup & Integrations): Website, Discounts, Emails to parents, Notifications & daily tasks, System (connection status, file storage and the setup guide, folded away). Admins and moderators have **My account** in the name menu (moderators can change their own password there).
+- **Reports:** Overview with charts and key numbers, Enrolments, Families (parents and children are clickable), Money, Classes & teachers (with past students), and the Activity log, all filtered by time range, system, subject and level, each with Copy as CSV.
+- **One-to-one requests:** only requests still to arrange are listed; handled ones are under "Show past requests" and can be removed.

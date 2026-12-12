@@ -1,5 +1,5 @@
 /* The daily job (runs every morning, see daily-tasks.mjs; admin can also run it from
-   Admin → Setup & Integrations). Each part is safe to repeat: everything it does is
+   Admin → Settings). Each part is safe to repeat: everything it does is
    recorded, so running twice in a day never sends the same email twice.
    1. Families whose leaving date has passed are taken off the class.
    2. Lesson reminders for tomorrow (to parents with "Class and homework reminders" on).
@@ -14,13 +14,14 @@ import { listAllChildren } from "./children.mjs";
 import { getParent } from "./parents.mjs";
 import { listAll as listAllInvoices, saveInvoice, cancelInvoice } from "./invoices.mjs";
 import { getPricing } from "./pricing-settings.mjs";
-import { lessonSkipped, startOfPeriodMonthISO } from "./pricing.mjs";
+import { lessonSkipped, startOfPeriodMonthISO, bookedEndDate } from "./pricing.mjs";
 import { generateInvoices } from "./billing.mjs";
 import { placeEnded, placeFreed } from "./events.mjs";
 import { notifyParent } from "./notifications.mjs";
 import { sendNotice } from "./email.mjs";
 import { wants, siteUrl } from "./prefs.mjs";
 import { pushTo } from "./push.mjs";
+import { parentEmailOn } from "./email-settings.mjs";
 
 const store = () => getNamedStore("settings");
 const ukToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -41,6 +42,20 @@ export async function runDaily({ force = false } = {}) {
     const r = await setEnrolmentStatus(e.id, "Withdrawn"); if (r.enrolment) { out.left++; await placeEnded(r.enrolment, null, { byParent: true }); }
   }
 
+  // 1b. Places booked for a set number of lessons (or until a date) end by themselves once
+  //     their last booked lesson has happened: marked Completed, freeing the place.
+  for (const e of enrolments.filter((x) => x.status === "Active" && x.billingPeriod === "custom")) {
+    const cls = classes.find((c) => c.id === e.classId); if (!cls) continue;
+    const end = bookedEndDate(e, cls, prices);
+    if (!end || end >= today) continue;
+    const r = await setEnrolmentStatus(e.id, "Completed", { reason: e.freeOnly ? "Free lesson taken" : "All booked lessons have taken place", by: "Automatic" });
+    if (!r.enrolment) continue;
+    e.status = "Completed"; out.finished = (out.finished || 0) + 1;
+    const k = children.find((c) => c.id === e.childId), co = courses.find((c) => c.id === cls.courseId);
+    if (k) await notifyParent(k.parentId, { type: "Enrolments", childId: k.id, text: `${k.first}'s booked lesson${e.customLessons === 1 ? "" : "s"} in ${co ? co.title : "the class"} ${e.customLessons === 1 ? "has" : "have"} finished. You can enrol again any time.`, route: "/my-mea/courses/find" }, { kind: "courseFinished", email: { subject: `${k.first}'s ${co ? co.title : "lessons"}: all booked lessons done`, heading: "Booked lessons finished", paragraphs: [`${k.first}'s booked lesson${e.customLessons === 1 ? "" : "s"} in ${co ? co.title : "the class"} ${e.customLessons === 1 ? "has" : "have"} now taken place, so the place has ended.`, "If you'd like more lessons, you can enrol again from My MEA."], button: { label: "Find a course", route: "/my-mea/courses/find" } } });
+    await placeFreed(cls);
+  }
+
   // 2. Lesson reminders for tomorrow, one email per family.
   const tomorrow = addDays(today, 1), dow = new Date(tomorrow + "T12:00:00Z").getUTCDay(), perParent = new Map();
   for (const cls of classes.filter((c) => c.status === "Running" && c.startDate <= tomorrow && c.endDate >= tomorrow)) {
@@ -58,7 +73,7 @@ export async function runDaily({ force = false } = {}) {
     if (reminded[parentId]) continue;
     await pushTo(parentId, { title: "Lessons tomorrow", body: lines.map((l) => l.replace(/^• /, "").replace(/ — join: .*/, "")).join("; "), url: "/#/my-mea/timetable", tag: "remind-" + tomorrow });
     reminded[parentId] = true;
-    if (!(await wants(parentId, "reminders"))) continue;
+    if (!(await parentEmailOn("lessonReminder")) || !(await wants(parentId, "reminders"))) continue;
     const p = await getParent(parentId); if (!p) continue;
     await sendNotice({ to: p.email, name: p.name, subject: `Lesson reminder: tomorrow, ${fmt(tomorrow)}`, heading: "Lessons tomorrow", paragraphs: [`A reminder of tomorrow's lessons (${fmt(tomorrow)}, UK time):`, lines.join("\n"), "You'll also find the Join class button in My MEA → Timetable."], button: { label: "Open timetable", link: `${site}/#/my-mea/timetable` } });
     out.reminders++;
@@ -82,17 +97,18 @@ export async function runDaily({ force = false } = {}) {
       if (held.length) {
         for (const e of held) { await setEnrolmentStatus(e.id, "Withdrawn"); await placeFreed(classes.find((c) => c.id === e.classId)); out.released++; }
         await cancelInvoice(inv.parentId, inv.id, `Place released: not paid ${over} days after the due date`);
-        await notifyParent(inv.parentId, { type: "Payments", text: `The place held for invoice ${inv.id} has been released because it wasn't paid. Contact us if you'd still like it.`, route: "/my-mea/payments" }, { email: { subject: "Your held place has been released", heading: "Place released", paragraphs: [`Invoice ${inv.id} (${gbp(inv.total)}) was due on ${fmt(inv.dueDate)} and hasn't been paid, so the place it was holding has been released.`, "If you'd still like a place, please contact us and we'll see what's available."], button: { label: "Contact us", route: "/my-mea/support" } }, pref: "always" });
+        await notifyParent(inv.parentId, { type: "Payments", text: `The place held for invoice ${inv.id} has been released because it wasn't paid. Contact us if you'd still like it.`, route: "/my-mea/payments" }, { email: { subject: "Your held place has been released", heading: "Place released", paragraphs: [`Invoice ${inv.id} (${gbp(inv.total)}) was due on ${fmt(inv.dueDate)} and hasn't been paid, so the place it was holding has been released.`, "If you'd still like a place, please contact us and we'll see what's available."], button: { label: "Contact us", route: "/my-mea/support" } }, pref: "always", kind: "placeReleased" });
         continue;
       }
     }
     const flag = until === 2 ? "remindedSoon" : over >= 7 ? "remindedOverdue7" : over >= 1 ? "remindedOverdue1" : null;
     if (!flag || inv[flag]) continue;
-    const p = await getParent(inv.parentId); if (!p) continue;
     const overdue = flag !== "remindedSoon";
-    await sendNotice({ to: p.email, name: p.name, subject: overdue ? `Invoice overdue: ${gbp(inv.total)} (${inv.id})` : `Invoice due in 2 days: ${gbp(inv.total)}`, heading: overdue ? "Your invoice is overdue" : "Payment reminder", paragraphs: [overdue ? `Invoice ${inv.id} (${inv.period}) for ${gbp(inv.total)} was due on ${fmt(inv.dueDate)} and is still unpaid.` : `Invoice ${inv.id} (${inv.period}) for ${gbp(inv.total)} is due on ${fmt(inv.dueDate)}.`, overdue ? "Please pay as soon as you can, or contact us if anything's wrong." : "You can pay online in My MEA → Payments."], button: { label: "View and pay", link: `${site}/#/my-mea/payments/invoices/${inv.id}` } });
     await pushTo(inv.parentId, { title: overdue ? "Invoice overdue" : "Payment due soon", body: `${inv.period}: ${gbp(inv.total)}${overdue ? " is overdue" : " is due " + fmt(inv.dueDate)}.`, url: "/#/my-mea/payments/invoices/" + inv.id });
     await saveInvoice({ ...inv, [flag]: true });
+    if (!(await parentEmailOn(overdue ? "invoiceOverdue" : "invoiceSoon"))) continue;
+    const p = await getParent(inv.parentId); if (!p) continue;
+    await sendNotice({ to: p.email, name: p.name, subject: overdue ? `Invoice overdue: ${gbp(inv.total)} (${inv.id})` : `Invoice due in 2 days: ${gbp(inv.total)}`, heading: overdue ? "Your invoice is overdue" : "Payment reminder", paragraphs: [overdue ? `Invoice ${inv.id} (${inv.period}) for ${gbp(inv.total)} was due on ${fmt(inv.dueDate)} and is still unpaid.` : `Invoice ${inv.id} (${inv.period}) for ${gbp(inv.total)} is due on ${fmt(inv.dueDate)}.`, overdue ? "Please pay as soon as you can, or contact us if anything's wrong." : "You can pay online in My MEA → Payments."], button: { label: "View and pay", link: `${site}/#/my-mea/payments/invoices/${inv.id}` } });
     out.invoiceReminders++;
   }
 

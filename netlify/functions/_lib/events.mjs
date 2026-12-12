@@ -33,7 +33,7 @@ export const requestReceived = safe(async (enrolment, origin) => {
   const parent = await getParent(d.child.parentId);
   const waitlisted = enrolment.status === "Waitlisted";
   await notifyParent(d.child.parentId, { type: "Enrolments", childId: d.child.id, text: waitlisted ? `${d.child.first} is on the waitlist for ${d.title}. We'll tell you if a place opens.` : `Enrolment requested: ${d.title} for ${d.child.first} is waiting for confirmation.`, route: "/my-mea/courses" },
-    waitlisted ? { email: { subject: `${d.child.first} is on the waitlist for ${d.title}`, heading: "You're on the waitlist", paragraphs: [`${d.title} (${d.when}) is full at the moment, so ${d.child.first} is on the waitlist.`, "We'll email you as soon as a place opens up."], button: { label: "View My Courses" } }, origin } : { origin });
+    waitlisted ? { kind: "requestReceived", email: { subject: `${d.child.first} is on the waitlist for ${d.title}`, heading: "You're on the waitlist", paragraphs: [`${d.title} (${d.when}) is full at the moment, so ${d.child.first} is on the waitlist.`, "We'll email you as soon as a place opens up."], button: { label: "View My Courses" } }, origin } : { origin });
   await emailAdmins("enrolments", { subject: `New ${waitlisted ? "waitlist" : "enrolment"} request: ${d.child.first} ${d.child.last} – ${d.title}`, heading: waitlisted ? "New waitlist request" : "New enrolment request", paragraphs: [`${parent ? parent.name : "A parent"} has asked for ${d.child.first} ${d.child.last} (${d.child.stage}) to join ${d.title} (${d.when}).`, "Approve or decline it in Admin → Enrolments."], button: { label: "Open Enrolments", link: `${await siteUrl(origin)}/#/admin/enrolments` } });
 });
 
@@ -50,7 +50,7 @@ export const placeConfirmed = safe(async (enrolment, { freeLesson = false, invoi
     ? [`${d.child.first}'s place in ${d.title} (${d.when}) is confirmed.`, `The first lesson${d.teacher ? " with " + d.teacher.name : ""} is free, so there's nothing to pay before it.`, invoice ? `The invoice for the other lessons (${gbp(invoice.total)}) is due on ${fmt(invoice.dueDate)}, after the free lesson.` : ""]
     : [`${d.child.first}'s place in ${d.title} (${d.when}) is confirmed.`, "You can see lessons, join links and resources in My MEA."];
   await notifyParent(d.child.parentId, { type: "Enrolments", childId: d.child.id, text: freeLesson ? `Place confirmed: ${d.child.first} is enrolled in ${d.title}. The first lesson is free.` : `Enrolment confirmed: ${d.child.first} is now enrolled in ${d.title}.`, route: "/my-mea/courses" },
-    { email: { subject: `Place confirmed: ${d.child.first} – ${d.title}`, heading: "Place confirmed", paragraphs: paras, button: { label: "Open My MEA", route: "/my-mea/timetable" } }, origin });
+    { kind: "placeConfirmed", email: { subject: `Place confirmed: ${d.child.first} – ${d.title}`, heading: "Place confirmed", paragraphs: paras, button: { label: "Open My MEA", route: "/my-mea/timetable" } }, origin });
   await teacherNewStudent(d, origin);
 });
 
@@ -66,20 +66,20 @@ async function teacherNewStudent(d, origin) {
 export const placeReserved = safe(async (enrolment, invoice, origin) => {
   const d = await describe(enrolment); if (!d.child) return;
   await notifyParent(d.child.parentId, { type: "Payments", childId: d.child.id, text: `${d.child.first}'s place in ${d.title} is reserved — pay the first invoice (${gbp(invoice.total)}, due ${fmt(invoice.dueDate)}) to confirm it.`, route: "/my-mea/payments/invoices/" + invoice.id },
-    { email: { subject: `Place reserved: ${d.child.first} – ${d.title}`, heading: "Your place is reserved", paragraphs: [`Good news — we've accepted ${d.child.first} into ${d.title} (${d.when}).`, `To confirm the place, please pay the first invoice: ${gbp(invoice.total)}, due ${fmt(invoice.dueDate)}.`], button: { label: "View and pay the invoice", route: "/my-mea/payments/invoices/" + invoice.id } }, pref: "always", origin });
+    { kind: "placeReserved", email: { subject: `Place reserved: ${d.child.first} – ${d.title}`, heading: "Your place is reserved", paragraphs: [`Good news — we've accepted ${d.child.first} into ${d.title} (${d.when}).`, `To confirm the place, please pay the first invoice: ${gbp(invoice.total)}, due ${fmt(invoice.dueDate)}.`], button: { label: "View and pay the invoice", route: "/my-mea/payments/invoices/" + invoice.id } }, pref: "always", origin });
 });
 
 export const placeDeclined = safe(async (enrolment, origin) => {
   const d = await describe(enrolment); if (!d.child) return;
   await notifyParent(d.child.parentId, { type: "Enrolments", childId: d.child.id, text: `Your request for ${d.title} (${d.child.first}) could not be accepted. Please contact us and we'll help find another option.`, route: "/my-mea/courses" },
-    { email: { subject: `About your request for ${d.title}`, heading: "We couldn't accept this request", paragraphs: [`Unfortunately we couldn't accept ${d.child.first}'s request for ${d.title} (${d.when}).`, "Please get in touch through Help & Support and we'll help find another class or time."], button: { label: "Contact us", route: "/my-mea/support" } }, origin });
+    { kind: "declined", email: { subject: `About your request for ${d.title}`, heading: "We couldn't accept this request", paragraphs: [`Unfortunately we couldn't accept ${d.child.first}'s request for ${d.title} (${d.when}).`, "Please get in touch through Help & Support and we'll help find another class or time."], button: { label: "Contact us", route: "/my-mea/support" } }, origin });
 });
 
 /** Withdrawn by admin, or a family's leaving date has passed. Also tells admin if someone is waiting for the freed place. */
 export const placeEnded = safe(async (enrolment, origin, { byParent = false } = {}) => {
   const d = await describe(enrolment); if (!d.child) return;
   await notifyParent(d.child.parentId, { type: "Enrolments", childId: d.child.id, text: `${d.child.first} has left ${d.title}.`, route: "/my-mea/courses" },
-    { email: { subject: `${d.child.first} has left ${d.title}`, heading: "Class place ended", paragraphs: [`${d.child.first}'s place in ${d.title} has now ended${byParent ? ", as you asked" : ""}.`, "Thank you for learning with MEA. You can enrol again any time from Find a Course."], button: { label: "Open My MEA", route: "/my-mea/courses" } }, origin });
+    { kind: "placeEnded", email: { subject: `${d.child.first} has left ${d.title}`, heading: "Class place ended", paragraphs: [`${d.child.first}'s place in ${d.title} has now ended${byParent ? ", as you asked" : ""}.`, "Thank you for learning with MEA. You can enrol again any time from Find a Course."], button: { label: "Open My MEA", route: "/my-mea/courses" } }, origin });
   await placeFreed(d.cls, origin);
 });
 export const placeFreed = safe(async (cls, origin) => {
@@ -90,17 +90,26 @@ export const placeFreed = safe(async (cls, origin) => {
   await emailAdmins("enrolments", { subject: `A place opened in ${course ? course.title : "a class"} (${waiting} waiting)`, heading: "A place has opened up", paragraphs: [`A place has become free in ${course ? course.title : "a class"} (${when(cls)}), and ${waiting} ${waiting === 1 ? "child is" : "children are"} on the waitlist.`, "Offer the place in Admin → Enrolments (filter: Waitlisted)."], button: { label: "Open Enrolments", link: `${await siteUrl(origin)}/#/admin/enrolments?status=Waitlisted` } });
 });
 
-/** A parent asked to stop, pause or change class: confirm to them and tell admin. */
+/** Course changes. Requests from a family (stopRequest, move, undo) are confirmed to them and
+    sent to admin; admin's decisions (stop = approved with a leaving date, stopDeclined) go to
+    the family only. */
 export const parentChange = safe(async (enrolment, kind, detail, origin) => {
   const d = await describe(enrolment); if (!d.child) return;
-  const parent = await getParent(d.child.parentId);
-  const txt = { stop: `${d.child.first}'s last lesson in ${d.title} will be on or before ${fmt(detail)}. You won't be charged for lessons after that.`, pause: `${d.child.first}'s ${d.title} lessons are paused ${detail}. You won't be charged for lessons in that time.`, move: `We've received your request to move ${d.child.first} to ${detail}. We'll confirm whether a place is available.`, undo: `${d.child.first} will carry on with ${d.title} as normal.` }[kind];
-  await notifyParent(d.child.parentId, { type: "Enrolments", childId: d.child.id, text: txt, route: "/my-mea/courses/" + enrolment.id }, { email: { subject: `${d.title}: ${{ stop: "leaving date confirmed", pause: "pause confirmed", move: "class change requested", undo: "carrying on" }[kind]}`, heading: { stop: "Leaving date confirmed", pause: "Pause confirmed", move: "Class change requested", undo: "Change cancelled" }[kind], paragraphs: [txt], button: { label: "View the course", route: "/my-mea/courses/" + enrolment.id } }, origin });
-  await emailAdmins("enrolments", { subject: `${parent ? parent.name : "A parent"}: ${{ stop: "stopping", pause: "pausing", move: "class change request for", undo: "change cancelled for" }[kind]} ${d.child.first} – ${d.title}`, heading: { stop: "A family is leaving a class", pause: "A family is pausing a class", move: "Class change request", undo: "A family changed their mind" }[kind], paragraphs: [`${parent ? parent.name : "A parent"} — ${d.child.first} ${d.child.last}, ${d.title} (${d.when}).`, txt], button: { label: "Open Enrolments", link: `${await siteUrl(origin)}/#/admin/enrolments` } });
+  const parent = await getParent(d.child.parentId), k = d.child.first;
+  const T = {
+    stopRequest: { txt: `We've received your request to stop ${k}'s ${d.title}. MEA will confirm the last lesson date with you.`, subj: "request to stop received", head: "Request received", admin: ["asked to stop", "A family has asked to stop a course"] },
+    stop: { txt: `Confirmed: ${k}'s last lesson in ${d.title} will be on or before ${fmt(detail)}. You won't be charged for lessons after that.`, subj: "leaving date confirmed", head: "Leaving date confirmed" },
+    stopDeclined: { txt: `About your request to stop ${k}'s ${d.title}: ${detail}`, subj: "about your request to stop", head: "About your request" },
+    move: { txt: `We've received your request to move ${k} to ${detail}. We'll confirm whether a place is available.`, subj: "class change requested", head: "Class change requested", admin: ["class change request for", "Class change request"] },
+    undo: { txt: `Got it — ${k} carries on with ${d.title} as before.`, subj: "carrying on", head: "Request cancelled", admin: ["change cancelled for", "A family changed their mind"] },
+  }[kind];
+  if (!T) return;
+  await notifyParent(d.child.parentId, { type: "Enrolments", childId: d.child.id, text: T.txt, route: "/my-mea/courses/" + enrolment.id }, { kind: "changes", email: { subject: `${d.title}: ${T.subj}`, heading: T.head, paragraphs: [T.txt], button: { label: "Open My MEA" } }, origin });
+  if (T.admin) await emailAdmins("enrolments", { subject: `${parent ? parent.name : "A parent"}: ${T.admin[0]} ${k} – ${d.title}`, heading: T.admin[1], paragraphs: [`${parent ? parent.name : "A parent"} — ${T.txt}`, enrolment.stopRequest && enrolment.stopRequest.reason ? `Their reason: ${enrolment.stopRequest.reason}` : "", "Approve or decline it in Admin → Enrolments."].filter(Boolean), button: { label: "Open Enrolments", link: `${await siteUrl(origin)}/#/admin/enrolments` } });
 });
 
 /** A new invoice for a family (essential email: always sent). */
 export const invoiceIssued = safe(async (invoice, origin) => {
   await notifyParent(invoice.parentId, { type: "Payments", text: `New invoice ${invoice.id}: ${gbp(invoice.total)}, due ${fmt(invoice.dueDate)}.`, route: "/my-mea/payments/invoices/" + invoice.id },
-    { email: { subject: `New invoice from MEA: ${gbp(invoice.total)} due ${fmt(invoice.dueDate)}`, heading: "New invoice", paragraphs: [`Invoice ${invoice.id} (${invoice.period}) for ${gbp(invoice.total)} is due on ${fmt(invoice.dueDate)}.`, (invoice.lines || []).map((l) => `• ${l.child}: ${l.desc} — ${gbp(l.amount)}`).join("\n")], button: { label: "View and pay", route: "/my-mea/payments/invoices/" + invoice.id } }, pref: "always", origin });
+    { kind: "invoiceIssued", email: { subject: `New invoice from MEA: ${gbp(invoice.total)} due ${fmt(invoice.dueDate)}`, heading: "New invoice", paragraphs: [`Invoice ${invoice.id} (${invoice.period}) for ${gbp(invoice.total)} is due on ${fmt(invoice.dueDate)}.`, (invoice.lines || []).map((l) => `• ${l.child}: ${l.desc} — ${gbp(l.amount)}`).join("\n")], button: { label: "View and pay", route: "/my-mea/payments/invoices/" + invoice.id } }, pref: "always", origin });
 });

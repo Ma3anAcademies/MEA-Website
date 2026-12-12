@@ -75,13 +75,15 @@ export default async (req) => {
     let body; try { body = await req.json(); } catch { body = {}; }
     const id = body.id || new URL(req.url).searchParams.get("id");
     if (!id) return err(400, "Missing teacher id.");
+    const reason = String(body.reason || "").trim().slice(0, 500);
+    if (!reason) return err(400, "Add a reason (it's kept in the activity log).", { field: "reason" });
     // Clear this teacher from any classes assigned to them, so the class survives
     // (just unassigned) rather than pointing at a deleted account.
     const theirs = (await listClasses()).filter((c) => c.teacherId === id);
-    for (const c of theirs) await updateClass(c.id, { teacherId: "" });
+    for (const c of theirs) await updateClass(c.id, { teacherId: "", teacherHistory: [...(c.teacherHistory || []), { at: Date.now(), from: id, to: "", reason: "Teacher account removed: " + reason, by: payload.mod ? payload.name || "Moderator" : "Admin" }] });
     const { error } = await deleteTeacher(id);
     if (error) return err(404, error);
-    await logAction(payload, "Removed a teacher account", id);
+    await logAction(payload, "Removed a teacher account", `${id}: ${reason}`);
     return json({ ok: true, unassigned: theirs.length });
   }
   return err(405, "Method not allowed.");

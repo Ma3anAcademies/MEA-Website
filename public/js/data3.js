@@ -75,11 +75,21 @@ const freeLessonLikely = (childId, cl) => !!cl && !!childId && !S.enrolments.som
 /* A billing total with the free first lesson taken off: { ...t, free, rest, restTotal }. */
 const withFreeLesson = (t, free) => free && t.lessons >= 1 ? { ...t, free: true, rest: t.lessons - 1, restTotal: Math.round(t.feePerLesson * (t.lessons - 1) * 100) / 100 } : { ...t, free: false, rest: t.lessons, restTotal: t.total };
 const lessonsInTerm = cl => { const from = todayISO() > S.term.start ? todayISO() : S.term.start; return classSessions(cl, from, S.term.end).length; };
-const lessonsInMonth = (cl, fromISO) => { const from = fromISO || todayISO(); return classSessions(cl, from, periodMonth(from, SITE.billingMonthStart).end).length; };
-function periodLessons(cl, period) { return period === 'term' ? lessonsInTerm(cl) : lessonsInMonth(cl); }
+/* Paying monthly near the end of a month: with fewer than 2 lessons left this billing month,
+   the monthly payment covers the rest of this month and all of next month (never 0 lessons).
+   Mirrors monthWindow() in netlify/functions/_lib/pricing.mjs. */
+const MONTH_MIN_LESSONS = 2;
+function monthWindow(cl, fromISO) {
+  const from = fromISO || todayISO(), pm = periodMonth(from, SITE.billingMonthStart), n = classSessions(cl, from, pm.end).length;
+  if (n >= MONTH_MIN_LESSONS) return { lessons: n, extended: false };
+  const next = periodMonth(isoAdd(pm.end, 1), SITE.billingMonthStart);
+  return { lessons: classSessions(cl, from, next.end).length, extended: true, thisLabel: periodLabel(pm, SITE.billingMonthStart), nextLabel: periodLabel(next, SITE.billingMonthStart) };
+}
+const lessonsInMonth = (cl, fromISO) => monthWindow(cl, fromISO).lessons;
+function periodLessons(cl, period) { return period === 'term' ? lessonsInTerm(cl) : period === 'free' ? 1 : lessonsInMonth(cl); }
 function periodTotal(cl, period) {
-  const feePerLesson = classFee(cl), lessons = periodLessons(cl, period);
-  return { feePerLesson, lessons, total: Math.round(feePerLesson * lessons * 100) / 100 };
+  const feePerLesson = classFee(cl), lessons = periodLessons(cl, period), mw = period === 'month' ? monthWindow(cl) : null;
+  return { feePerLesson, lessons, total: Math.round(feePerLesson * lessons * 100) / 100, extended: !!(mw && mw.extended), coverNote: mw && mw.extended ? `Only ${mw.lessons ? 'a few' : 'no'} lessons left in ${mw.thisLabel}, so this covers the rest of it and ${mw.nextLabel}.` : '' };
 }
 /* "Custom" billing: either an exact number of lessons (counted forward from
    today across this class's real weekly schedule, so it always lands on a
@@ -99,7 +109,7 @@ function customPeriodTotal(cl, custom) {
   const feePerLesson = classFee(cl), lessons = customLessons(cl, custom);
   return { feePerLesson, lessons, total: Math.round(feePerLesson * lessons * 100) / 100 };
 }
-/* Multi-course discount: set by admin (Setup & Integrations → Site Details) as a
+/* Multi-course discount: set by admin (Settings → Discounts) as a
    lesson-count threshold + a %. totalLessons is the sum of lessons across every
    course a parent is selecting together (see the enrolment "basket" screen). */
 function multiCourseDiscountPct(totalLessons) { return SITE.multiCourseLessons > 0 && totalLessons >= SITE.multiCourseLessons ? SITE.multiCourseDiscount : 0; }

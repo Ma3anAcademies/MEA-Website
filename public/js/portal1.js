@@ -143,7 +143,7 @@ R('/my-mea/children/:id', (p, q, u) => {
   return {
     title: k.first, shell: 'parent', ptitle: k.first, psub: `${k.stage} · ${SYS[k.sys].short}`, body: h`
     ${q.new ? h`<div class="alert alert-ok" style="margin-bottom:20px">${ic('check-circle')}<span><strong>${k.first} has been added.</strong> Next, find classes that suit ${k.first}’s year and subjects.</span><a class="btn btn-pink btn-sm" style="margin-left:auto" href="#/my-mea/courses/find${qs({ child: k.id })}">Find Available Courses</a></div>` : ''}
-    <div class="cols-2b"><div class="panel"><h2><span class="l">${avatar(k.first, i)}Profile</span><a href="#/my-mea/children/${k.id}/edit">Edit</a></h2><dl class="kv"><dt>Name</dt><dd>${k.first} ${k.last}</dd><dt>Education system</dt><dd>${SYS[k.sys].name}</dd><dt>School year</dt><dd>${k.stage} (${levelName(lv)})</dd>${k.dob ? h`<dt>Date of birth</dt><dd>${fmtDate(k.dob, 'dmy')}</dd>` : ''}${k.school ? h`<dt>School</dt><dd>${k.school}</dd>` : ''}<dt>Status</dt><dd>${statusChip(k.status)}</dd></dl>${LIVE_BACKEND ? h`<button class="btn btn-ghost btn-sm" style="color:var(--danger,#b42318);margin-top:10px" data-act="removeKid" data-id="${k.id}">${ic('trash')}Remove ${k.first} from my account</button>` : ''}</div>
+    <div class="cols-2b"><div class="panel"><h2><span class="l">${avatar(k.first, i)}Profile</span><a href="#/my-mea/children/${k.id}/edit">Edit</a></h2><dl class="kv"><dt>Name</dt><dd>${k.first} ${k.last}</dd><dt>Education system</dt><dd>${SYS[k.sys].name}</dd><dt>School year</dt><dd>${k.stage} (${levelName(lv)})</dd>${k.dob ? h`<dt>Date of birth</dt><dd>${fmtDate(k.dob, 'dmy')}</dd>` : ''}${k.school ? h`<dt>School</dt><dd>${k.school}</dd>` : ''}<dt>Status</dt><dd>${statusChip(k.status)}</dd></dl>${LIVE_BACKEND ? (k.removalRequest ? h`<div class="alert alert-info" style="margin-top:10px">${ic('clock')}<span>You've asked MEA to remove ${k.first}. <button class="link-btn" data-act="removeKidCancel" data-id="${k.id}">Cancel request</button></span></div>` : h`<button class="btn btn-ghost btn-sm" style="color:var(--danger,#b42318);margin-top:10px" data-act="removeKid" data-id="${k.id}">${ic('trash')}Ask to remove ${k.first}</button>`) : ''}</div>
       <div class="panel"><h2><span class="l">${ic('book-open')}Courses</span><a href="#/my-mea/courses/find${qs({ child: k.id })}">Find courses</a></h2>${en.length ? h`<div class="list">${en.map(e => { const cl = classById(e.classId), co = clsCourse(cl); return h`<div class="li">${svcIcon(co.subject)}<div class="grow"><div class="t">${co.title}</div><div class="s">${schedText(cl).short}</div></div>${statusChip(e.status)}</div>`; })}</div>` : raw('<p class="muted">No courses yet.</p>')}</div></div>
     ${rec.length ? h`<section style="margin-top:22px"><h2 style="font-size:1.25rem">Available courses for ${k.first}</h2><div class="grid g3">${rec.map(cl => classCard(cl, u))}</div><p style="margin-top:14px"><a class="btn btn-outline" href="#/my-mea/courses/find${qs({ child: k.id })}">See all courses for ${k.first}</a></p></section>` : ''}`
   };
@@ -260,10 +260,19 @@ Actions.o2oCancel = async t => {
 
 /* Review Selection — confirm several courses (possibly for different children)
    in one go. Each item picks its own child + billing; the multi-course discount
-   (admin-set in Setup & Integrations → Site Details) is worked out from the
+   (admin-set in Settings → Discounts) is worked out from the
    combined lesson count across every item here, and shown live as items change. */
+/* The billing choices: Pay monthly, Pay termly, Custom — plus "Free lesson" when the child's
+   first lesson with this teacher is free (just that one lesson, nothing to pay). */
+function periodButtons(cl, withF, current, free, act, i) {
+  const line = t => t.free ? h`1st lesson free + ${t.rest} × ${money(t.feePerLesson)} = ${money(t.restTotal)}` : h`${t.lessons} lesson${t.lessons === 1 ? '' : 's'} × ${money(t.feePerLesson)} = ${money(t.total)}`;
+  const di = i === '' ? '' : raw(`data-i="${i}"`);
+  return h`${[['month', 'Pay monthly'], ['term', 'Pay termly']].map(([k, label]) => { const t = withF(periodTotal(cl, k)); return h`<button type="button" data-act="${act}" ${di} data-p="${k}" aria-pressed="${current === k}">${label}<small>${line(t)}${k === 'month' && t.extended ? ' · covers next month too' : ''}</small></button>`; })}
+    <button type="button" data-act="${act}" ${di} data-p="custom" aria-pressed="${current === 'custom'}">Custom<small>Exact lessons, or until a date</small></button>
+    ${free ? h`<button type="button" class="pick-free" data-act="${act}" ${di} data-p="free" aria-pressed="${current === 'free'}">${ic('sparkles')}Free lesson<small>Just the free first lesson · £0</small></button>` : ''}`;
+}
 function basketItemTotal(b, cl) {
-  return b.period === 'custom'
+  return b.period === 'free' ? periodTotal(cl, 'free') : b.period === 'custom'
     ? customPeriodTotal(cl, { lessons: b.customMode === 'until' ? undefined : b.customLessons, until: b.customMode === 'until' ? b.customUntil : undefined })
     : periodTotal(cl, b.period);
 }
@@ -273,7 +282,7 @@ R('/my-mea/courses/basket', (p, q, u) => {
   if (!UI.basket.length) return { redirect: '/my-mea/courses/find' };
   // First lesson free: once per child per teacher, so a second class with the same teacher in this basket isn't free too.
   const seenFree = new Set();
-  const items = UI.basket.map((b, i) => { const cl = classById(b.classId), co = clsCourse(cl), k = b.child + '|' + teacherKey(cl), free = freeLessonLikely(b.child, cl) && !seenFree.has(k); if (free) seenFree.add(k); return { i, b, cl, co, t: withFreeLesson(basketItemTotal(b, cl), free) }; });
+  const items = UI.basket.map((b, i) => { const cl = classById(b.classId), co = clsCourse(cl), k = b.child + '|' + teacherKey(cl), free = freeLessonLikely(b.child, cl) && !seenFree.has(k); if (free) seenFree.add(k); if (b.period === 'free' && !free) b.period = 'month'; return { i, b, cl, co, t: withFreeLesson(basketItemTotal(b, cl), free) }; });
   const totalLessons = items.reduce((a, x) => a + x.t.lessons, 0), discountPct = multiCourseDiscountPct(totalLessons);
   const grossTotal = items.reduce((a, x) => a + x.t.restTotal, 0), discountAmt = discountPct ? Math.round(grossTotal * discountPct) / 100 : 0, netTotal = grossTotal - discountAmt;
   return {
@@ -282,8 +291,8 @@ R('/my-mea/courses/basket', (p, q, u) => {
     ${items.map(x => h`<div class="panel"><div class="row between"><h2 style="margin:0;font-size:1.1rem">${x.co.title}</h2><button type="button" class="btn btn-ghost btn-sm" data-act="basketRemove" data-i="${x.i}">${ic('x')}Remove</button></div>
       <p class="small muted" style="margin:2px 0 10px">${schedText(x.cl).short} · ${teacherName(x.cl)}${x.t.free ? h` · ${chip('First lesson free', 'chip-green', 'sparkles')}` : ''}</p>
       <div class="field" style="max-width:260px"><label for="bk_child_${x.i}">Child</label><select class="sel" id="bk_child_${x.i}" data-on="basketChild" data-i="${x.i}">${ks.map(k => h`<option value="${k.id}" ${x.b.child === k.id ? raw('selected') : ''}>${k.first} (${k.stage})</option>`)}</select></div>
-      <div class="pick" style="margin-top:10px">${[['month', 'Pay monthly', withFreeLesson(periodTotal(x.cl, 'month'), x.t.free)], ['term', 'Pay termly', withFreeLesson(periodTotal(x.cl, 'term'), x.t.free)]].map(([k, label, t]) => h`<button type="button" data-act="basketPeriod" data-i="${x.i}" data-p="${k}" aria-pressed="${x.b.period === k}">${label}<small>${t.free ? h`1st lesson free + ${t.rest} × ${money(t.feePerLesson)} = ${money(t.restTotal)}` : h`${t.lessons} lesson${t.lessons === 1 ? '' : 's'} × ${money(t.feePerLesson)} = ${money(t.total)}`}</small></button>`)}
-        <button type="button" data-act="basketPeriod" data-i="${x.i}" data-p="custom" aria-pressed="${x.b.period === 'custom'}">Custom<small>Exact lessons, or until a date</small></button></div>
+      <div class="pick" style="margin-top:10px">${periodButtons(x.cl, t => withFreeLesson(t, x.t.free), x.b.period, x.t.free, 'basketPeriod', x.i)}</div>
+      ${x.b.period === 'month' && x.t.coverNote ? h`<p class="small muted" style="margin-top:10px">${ic('info')} ${x.t.coverNote}</p>` : ''}
       ${x.b.period === 'custom' ? h`<div class="panel" style="margin-top:10px;background:var(--blue-50)">
         <div class="seg" role="group" aria-label="Custom billing type" style="margin-bottom:10px"><button type="button" data-act="basketCustomMode" data-i="${x.i}" data-m="lessons" aria-pressed="${x.b.customMode !== 'until'}">${ic('calculator')}Number of lessons</button><button type="button" data-act="basketCustomMode" data-i="${x.i}" data-m="until" aria-pressed="${x.b.customMode === 'until'}">${ic('calendar')}Until a date</button></div>
         ${x.b.customMode === 'until'
@@ -294,7 +303,7 @@ R('/my-mea/courses/basket', (p, q, u) => {
     </div>
     <aside class="panel" aria-label="Summary" style="position:sticky;top:20px;align-self:start"><h2>Summary</h2>
       <dl class="kv">${items.map(x => h`<dt>${x.co.title}${x.t.free ? h` <span class="free-txt small">(1st lesson free)</span>` : ''}</dt><dd>${money(x.t.restTotal)}</dd>`)}<dt>Total lessons</dt><dd>${totalLessons}</dd></dl>
-      ${items.some(x => x.t.free) ? h`<div class="alert alert-ok" style="margin:12px 0">${ic('sparkles')}<span><strong>First lesson free</strong> on ${plural(items.filter(x => x.t.free).length, 'course')}: nothing to pay before those first lessons — the rest is billed after them.</span></div>` : ''}
+      ${items.some(x => x.t.free) ? h`<div class="alert alert-ok" style="margin:12px 0">${ic('sparkles')}<span><strong>First lesson free</strong> on ${plural(items.filter(x => x.t.free).length, 'course')}: nothing to pay before those first lessons.</span></div>` : ''}
       ${discountPct ? h`<div class="alert alert-ok" style="margin:12px 0">${ic('sparkles')}<span><strong>${discountPct}% multi-course discount applied</strong> for selecting ${totalLessons} lessons in total.</span></div>`
         : (SITE.multiCourseLessons ? h`<div class="alert alert-info" style="margin:12px 0">${ic('info')}<span>Select ${Math.max(0, SITE.multiCourseLessons - totalLessons)} more lesson${SITE.multiCourseLessons - totalLessons === 1 ? '' : 's'} in total to unlock ${SITE.multiCourseDiscount}% off.</span></div>` : '')}
       <dl class="kv">${discountPct ? h`<dt>Subtotal</dt><dd>${money(grossTotal)}</dd><dt>Discount (${discountPct}%)</dt><dd>−${money(discountAmt)}</dd>` : ''}<dt><strong>Total</strong></dt><dd><strong>${money(netTotal)}</strong></dd></dl>
@@ -317,15 +326,15 @@ Forms.basketConfirm = async (f, v) => {
   for (const { b, cl, t } of items) {
     const co = clsCourse(cl), kid = childById(b.child);
     let status = avail(cl).k === 'full' ? 'Waitlisted' : 'Pending Confirmation', id = uid('en'), live = false;
-    const billingPeriod = b.period === 'custom' ? 'custom' : b.period;
-    const customLessons = b.period === 'custom' ? t.lessons : undefined;
+    const freeOnly = b.period === 'free', billingPeriod = b.period === 'custom' || freeOnly ? 'custom' : b.period;
+    const customLessons = b.period === 'custom' || freeOnly ? t.lessons : undefined;
     const customUntil = b.period === 'custom' && b.customMode === 'until' ? b.customUntil : undefined;
     if (LIVE_BACKEND && u.live && kid.live) {
-      const r = await api('enrolments', { method: 'POST', body: { childId: kid.id, classId: cl.id, billingPeriod, customLessons, customUntil, bundleDiscountPct: discountPct } });
+      const r = await api('enrolments', { method: 'POST', body: { childId: kid.id, classId: cl.id, billingPeriod, customLessons, customUntil, bundleDiscountPct: freeOnly ? 0 : discountPct, freeOnly } });
       if (!r.ok) { toast((r.data && r.data.error) || `Could not enrol ${kid.first} in ${co.title} — please try again.`); continue; }
       id = r.data.enrolment.id; status = r.data.enrolment.status; live = true;
     }
-    S.enrolments.push({ id, childId: kid.id, classId: cl.id, status, billingPeriod, customLessons, customUntil, bundleDiscountPct: discountPct, created: todayISO(), live });
+    S.enrolments.push({ id, childId: kid.id, classId: cl.id, status, billingPeriod, customLessons, customUntil, bundleDiscountPct: freeOnly ? 0 : discountPct, freeOnly, created: todayISO(), live });
     addNotif(u.id, 'Enrolments', kid.id, status === 'Waitlisted' ? `${kid.first} has joined the waitlist for ${co.title}.` : `Enrolment requested: ${co.title} for ${kid.first} is waiting for confirmation.`, '/my-mea/courses');
     n++;
   }
@@ -351,17 +360,18 @@ function enrolView(mode) {
     const kid = childById(E.child), mm = stageMismatch(kid, co), dup = S.enrolments.find(e => e.childId === kid.id && e.classId === cl.id && ['Active', 'Pending Confirmation', 'Awaiting Payment', 'Waitlisted'].includes(e.status));
     const sc = schedText(cl), title = mode === 'waitlist' ? 'Join Waitlist' : 'Request Enrolment';
     const free = freeLessonLikely(kid.id, cl), withF = t => withFreeLesson(t, free);
+    if (E.period === 'free' && !free) E.period = 'month';
     const periodT = withF(E.period === 'custom' ? enrolCustomTotal(cl, E) : periodTotal(cl, E.period));
     const discountPct = multiCourseDiscountPct(periodT.lessons), discountAmt = discountPct ? Math.round(periodT.restTotal * discountPct) / 100 : 0, netTotal = periodT.restTotal - discountAmt;
     const tName = teacherOf(cl).missing ? 'this class' : teacherName(cl);
     if (a.k === 'closed') return { title, shell: 'parent', ptitle: title, psub: co.title, body: h`${emptyState({ icon: 'lock', title: 'Enrolment is closed for this class', text: 'Please contact us if you would like to be told when it reopens.', action: btn('Contact Support', '/my-mea/support', 'btn-primary') })}` };
     return {
-      title, shell: 'parent', ptitle: title, psub: `Review the details before you submit`, body: h`${free && periodT.lessons >= 1 ? h`<div class="free-banner">${ic('sparkles')}<div><strong>${kid.first}'s first lesson with ${tName} is free.</strong><span>Nothing to pay to start: once we confirm the place, ${kid.first} can join the first lesson straight away.${periodT.rest === 1 ? ' The other lesson is billed after it.' : periodT.rest ? ` The other ${periodT.rest} lessons are billed after it.` : ''}</span></div></div>` : ''}<div class="cols-2" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)"><div class="stack">
+      title, shell: 'parent', ptitle: title, psub: `Review the details before you submit`, body: h`${free && periodT.lessons >= 1 ? h`<div class="free-banner">${ic('sparkles')}<div><strong>${kid.first}'s first lesson with ${tName} is free.</strong><span>Nothing to pay to start: once we confirm the place, ${kid.first} can join the first lesson straight away.</span></div></div>` : ''}<div class="cols-2" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)"><div class="stack">
       <div class="panel"><h2>1. Choose child</h2><div class="pick">${ks.map(k => h`<button type="button" data-act="enrolKid" data-id="${k.id}" aria-pressed="${E.child === k.id}">${k.first}<small>${k.stage}${stageMismatch(k, co) ? ' · different stage' : ' · matches this class'}</small></button>`)}</div>
         ${mm ? h`<div class="alert alert-warn" style="margin-top:14px">${ic('alert-triangle')}<span><strong>Check the stage.</strong> ${kid.first} is recorded as ${kid.stage} (${SYS[kid.sys].short}), but this class is for ${levelName(co.level)} in ${SYS[co.sys].short}. You can still continue if you are sure it is right.</span></div>` : ''}${dup ? h`<div class="alert alert-info" style="margin-top:14px">${ic('info')}<span>${kid.first} already has a ${dup.status.toLowerCase()} request for this class.</span></div>` : ''}</div>
       <div class="panel"><h2>2. How do you want to pay?</h2><p class="muted" style="margin-top:-4px">Fees are charged per lesson. Choose how often you'd like to be billed — we'll work out the total from this class's real weekly schedule. Prefer a fixed block instead? Choose Custom.</p>
-        <div class="pick">${[['month', 'Pay monthly', withF(periodTotal(cl, 'month'))], ['term', 'Pay termly', withF(periodTotal(cl, 'term'))]].map(([k, label, t]) => h`<button type="button" data-act="enrolPeriod" data-p="${k}" aria-pressed="${E.period === k}">${label}<small>${t.free ? h`1st lesson free + ${t.rest} × ${money(t.feePerLesson)} = ${money(t.restTotal)}` : h`${t.lessons} lesson${t.lessons === 1 ? '' : 's'} × ${money(t.feePerLesson)} = ${money(t.total)}`}</small></button>`)}
-          <button type="button" data-act="enrolPeriod" data-p="custom" aria-pressed="${E.period === 'custom'}">Custom<small>Exact lessons, or until a date</small></button></div>
+        <div class="pick">${periodButtons(cl, withF, E.period, free, 'enrolPeriod', '')}</div>
+        ${E.period === 'month' && periodT.coverNote ? h`<p class="small muted" style="margin-top:10px">${ic('info')} ${periodT.coverNote}</p>` : ''}${E.period === 'free' ? h`<p class="small muted" style="margin-top:10px">${ic('sparkles')} Just the free first lesson, nothing to pay. Afterwards you can enrol again for more lessons if ${kid.first} enjoyed it.</p>` : ''}
         ${E.period === 'custom' ? h`<div class="panel" style="margin-top:12px;background:var(--blue-50)">
           <div class="seg" role="group" aria-label="Custom billing type" style="margin-bottom:10px"><button type="button" data-act="enrolCustomMode" data-m="lessons" aria-pressed="${E.customMode !== 'until'}">${ic('calculator')}Number of lessons</button><button type="button" data-act="enrolCustomMode" data-m="until" aria-pressed="${E.customMode === 'until'}">${ic('calendar')}Until a date</button></div>
           ${E.customMode === 'until'
@@ -370,7 +380,7 @@ function enrolView(mode) {
           <p class="small muted" style="margin-top:10px">${periodT.free ? h`1st lesson free + ${periodT.rest} × ${money(classFee(cl))} = <strong>${money(periodT.restTotal)}</strong>` : h`${periodT.lessons} lesson${periodT.lessons === 1 ? '' : 's'} × ${money(classFee(cl))} = <strong>${money(periodT.total)}</strong>`}${E.customMode === 'until' && E.customUntil ? h` (through ${fmtDate(E.customUntil, 'dmy')})` : ''}</p></div>` : ''}
         ${discountPct ? h`<div class="alert alert-ok" style="margin-top:12px">${ic('sparkles')}<span><strong>${discountPct}% multi-course discount applied</strong> for selecting ${periodT.lessons} lessons.</span></div>`
           : (SITE.multiCourseLessons ? h`<div class="alert alert-info" style="margin-top:12px">${ic('info')}<span>Select ${Math.max(0, SITE.multiCourseLessons - periodT.lessons)} more lesson${SITE.multiCourseLessons - periodT.lessons === 1 ? '' : 's'} to unlock ${SITE.multiCourseDiscount}% off.</span></div>` : '')}</div>
-      <div class="panel"><h2>3. Confirm</h2><form data-form="enrol" data-mode="${mode}" novalidate>${chk('terms', h`I have read the <a href="#/terms" target="_blank">key terms</a> and understand fees are charged per lesson${E.period === 'custom' ? ', for the exact lessons chosen above' : `, billed ${E.period === 'term' ? 'termly' : 'monthly'}`}.`, false, true)}<div class="row" style="margin-top:16px"><button class="btn btn-pink" type="submit" ${dup ? raw('disabled') : ''}>${mode === 'waitlist' ? 'Join Waitlist' : 'Request Enrolment'}</button><a class="btn btn-outline" href="#/courses/${co.slug}">Cancel</a></div></form>
+      <div class="panel"><h2>3. Confirm</h2><form data-form="enrol" data-mode="${mode}" novalidate>${chk('terms', h`I have read the <a href="#/terms" target="_blank">key terms</a> and understand fees are charged per lesson${E.period === 'free' ? ' (this free lesson costs nothing)' : E.period === 'custom' ? ', for the exact lessons chosen above' : `, billed ${E.period === 'term' ? 'termly' : 'monthly'}`}.`, false, true)}<div class="row" style="margin-top:16px"><button class="btn btn-pink" type="submit" ${dup ? raw('disabled') : ''}>${mode === 'waitlist' ? 'Join Waitlist' : 'Request Enrolment'}</button><a class="btn btn-outline" href="#/courses/${co.slug}">Cancel</a></div></form>
         <p class="form-note" style="margin-top:12px">${mode === 'waitlist' ? 'You will be notified if a place becomes available.' : 'Your request will show as Pending Confirmation until MEA confirms your place.'}</p></div></div>
       <aside class="panel" aria-label="Summary"><h2>Summary</h2><dl class="kv"><dt>Child</dt><dd>${kid.first} (${kid.stage})</dd><dt>Course</dt><dd>${co.title}</dd><dt>Subject / level</dt><dd>${subj(co.subject).name} · ${levelName(co.level)}</dd><dt>Day / time</dt><dd>${sc.days}<br>${sc.time} (UK time)</dd><dt>Start / term</dt><dd>${startsLater(cl) ? fmtDate(cl.startDate, 'long') : classWhen(cl)}</dd><dt>Teacher</dt><dd>${teacherName(cl)}</dd><dt>Fee</dt><dd>${money(classFee(cl))} per lesson</dd>${periodT.free ? h`<dt>First lesson</dt><dd><strong class="free-txt">Free</strong></dd>${periodT.rest ? h`<dt>Then ${plural(periodT.rest, 'lesson')}</dt><dd>${money(periodT.restTotal)}</dd>` : ''}` : h`<dt>${E.period === 'term' ? 'Termly total' : E.period === 'custom' ? 'Custom total' : 'Monthly total'}</dt><dd><strong>${money(periodT.total)}</strong></dd>`}${discountPct ? h`<dt>Discount (${discountPct}%)</dt><dd>−${money(discountAmt)}</dd>` : ''}${periodT.free ? h`<dt><strong>To pay before starting</strong></dt><dd><strong class="free-txt">£0</strong></dd>${periodT.rest ? h`<dt>Billed after the free lesson</dt><dd><strong>${money(netTotal)}</strong></dd>` : ''}` : discountPct ? h`<dt><strong>Total due</strong></dt><dd><strong>${money(netTotal)}</strong></dd>` : ''}<dt>Status</dt><dd>${chip(a.label, a.cls, a.icon)}</dd></dl></aside></div>`
     };
@@ -386,16 +396,16 @@ Changes.enrolUntil = el => { UI.enrol.customUntil = el.value; render({ keepScrol
 Forms.enrol = async (f, v) => {
   const u = me(), E = UI.enrol, cl = classById(E.classId), co = clsCourse(cl), kid = childById(E.child), mode = f.dataset.mode, period = E.period || 'month';
   if (!showErrors(f, v.terms ? {} : { terms: 'Please confirm you have read the key terms.' })) return;
-  const t = period === 'custom' ? enrolCustomTotal(cl, E) : periodTotal(cl, period);
-  const customLessons = period === 'custom' ? t.lessons : undefined, customUntil = period === 'custom' && E.customMode === 'until' ? E.customUntil : undefined;
-  const bundleDiscountPct = multiCourseDiscountPct(t.lessons);
+  const t = period === 'custom' ? enrolCustomTotal(cl, E) : periodTotal(cl, period), freeOnly = period === 'free';
+  const customLessons = period === 'custom' || freeOnly ? t.lessons : undefined, customUntil = period === 'custom' && E.customMode === 'until' ? E.customUntil : undefined;
+  const bundleDiscountPct = freeOnly ? 0 : multiCourseDiscountPct(t.lessons);
   let status = mode === 'waitlist' || avail(cl).k === 'full' ? 'Waitlisted' : 'Pending Confirmation', id = uid('en'), live = false;
   if (LIVE_BACKEND && u.live && kid.live) {
-    const r = await api('enrolments', { method: 'POST', body: { childId: kid.id, classId: cl.id, billingPeriod: period, customLessons, customUntil, bundleDiscountPct } });
+    const r = await api('enrolments', { method: 'POST', body: { childId: kid.id, classId: cl.id, billingPeriod: freeOnly ? 'custom' : period, customLessons, customUntil, bundleDiscountPct, freeOnly } });
     if (!r.ok) { toast((r.data && r.data.error) || 'Could not send that request — please try again.'); return; }
     id = r.data.enrolment.id; status = r.data.enrolment.status; live = true;
   }
-  S.enrolments.push({ id, childId: kid.id, classId: cl.id, status, billingPeriod: period, customLessons, customUntil, bundleDiscountPct, created: todayISO(), live });
+  S.enrolments.push({ id, childId: kid.id, classId: cl.id, status, billingPeriod: freeOnly ? 'custom' : period, customLessons, customUntil, bundleDiscountPct, freeOnly, created: todayISO(), live });
   addNotif(u.id, 'Enrolments', kid.id, status === 'Waitlisted' ? `${kid.first} has joined the waitlist for ${co.title}.` : `Enrolment requested: ${co.title} for ${kid.first} is waiting for confirmation.`, '/my-mea/courses');
   UI.enrol = null; save(); toast(status === 'Waitlisted' ? 'You’re on the waitlist.' : 'Enrolment request sent.'); go('/my-mea/courses');
 };
@@ -415,7 +425,7 @@ R('/my-mea/courses/:id', (p, q, u) => {
 const NOTICE_DAYS = 7;
 function courseChangeNotes(e) {
   const mv = e.moveRequest && classById(e.moveRequest.classId);
-  return h`${e.leaveOn ? h`<div class="alert alert-warn" style="margin-top:4px">${ic('log-out')}<span><strong>Leaving:</strong> the last lesson is on or before ${fmtDate(e.leaveOn, 'dmy')}. Lessons after that date aren't charged.</span></div>` : ''}${e.pause ? h`<div class="alert alert-info" style="margin-top:4px">${ic('pause')}<span><strong>Paused</strong> from ${fmtDate(e.pause.from, 'dmy')} to ${fmtDate(e.pause.until, 'dmy')}. No lessons or charges in that time; the place is kept.</span></div>` : ''}${mv ? h`<div class="alert alert-info" style="margin-top:4px">${ic('repeat')}<span><strong>Class change requested</strong> to ${schedText(mv).short}. MEA will confirm it with you.</span></div>` : ''}`;
+  return h`${e.stopRequest ? h`<div class="alert alert-info" style="margin-top:4px">${ic('clock')}<span><strong>Request to stop sent.</strong> MEA will confirm the last lesson date with you (with notice, on or before ${fmtDate(e.stopRequest.leaveOn, 'dmy')}).</span></div>` : ''}${e.leaveOn ? h`<div class="alert alert-warn" style="margin-top:4px">${ic('log-out')}<span><strong>Leaving:</strong> the last lesson is on or before ${fmtDate(e.leaveOn, 'dmy')}. Lessons after that date aren't charged.</span></div>` : ''}${e.pause ? h`<div class="alert alert-info" style="margin-top:4px">${ic('pause')}<span><strong>Paused</strong> from ${fmtDate(e.pause.from, 'dmy')} to ${fmtDate(e.pause.until, 'dmy')}. No lessons or charges in that time; the place is kept.</span></div>` : ''}${mv ? h`<div class="alert alert-info" style="margin-top:4px">${ic('repeat')}<span><strong>Class change requested</strong> to ${schedText(mv).short}. MEA will confirm it with you.</span></div>` : ''}`;
 }
 function moveOptions(cl) {
   const co = clsCourse(cl);
@@ -423,22 +433,20 @@ function moveOptions(cl) {
 }
 function courseChangePanel(e, k, cl) {
   const opts = moveOptions(cl), notice = isoAdd(todayISO(), NOTICE_DAYS);
-  return h`<section class="panel"><h2><span class="l">${ic('settings')}Make a change</span></h2><p class="small muted">Changes need ${NOTICE_DAYS} days' notice, so they start from ${fmtDate(notice, 'dmy')}.</p><div class="row" style="flex-wrap:wrap;gap:8px">
-    ${e.leaveOn ? h`<button class="btn btn-outline" data-act="enrolAct" data-id="${e.id}" data-a="undoStop">${ic('rotate-ccw')}Keep ${k.first} on this course</button>` : h`<button class="btn btn-outline" data-act="stopCourse" data-id="${e.id}">${ic('log-out')}Stop this course</button>`}
-    ${e.pause ? h`<button class="btn btn-outline" data-act="enrolAct" data-id="${e.id}" data-a="unpause">${ic('play')}Cancel the pause</button>` : e.leaveOn ? '' : h`<button class="btn btn-outline" data-act="pauseCourse" data-id="${e.id}">${ic('pause')}Pause</button>`}
+  return h`<section class="panel"><h2><span class="l">${ic('settings')}Make a change</span></h2><p class="small muted">Stopping needs ${NOTICE_DAYS} days' notice. Requests are confirmed by MEA.</p><div class="row" style="flex-wrap:wrap;gap:8px">
+    ${e.stopRequest ? h`<button class="btn btn-outline" data-act="enrolAct" data-id="${e.id}" data-a="undoStop">${ic('rotate-ccw')}Cancel stop request</button>` : e.leaveOn ? '' : h`<button class="btn btn-outline" data-act="stopCourse" data-id="${e.id}">${ic('log-out')}Request to stop</button>`}
     ${e.moveRequest ? h`<button class="btn btn-outline" data-act="enrolAct" data-id="${e.id}" data-a="cancelMove">${ic('x')}Cancel class change</button>` : opts.length && !e.leaveOn ? h`<button class="btn btn-outline" data-act="moveCourse" data-id="${e.id}">${ic('repeat')}Change class time</button>` : ''}</div></section>`;
 }
 async function enrolAction(id, body, msg) {
   const r = await api('enrolments', { method: 'PATCH', body: { id, ...body } });
   if (!r.ok) { toast((r.data && r.data.error) || 'Could not save that — please try again.'); return false; }
   const e = S.enrolments.find(x => x.id === id), n = r.data.enrolment || {};
-  if (e) Object.assign(e, { leaveOn: n.leaveOn || '', pause: n.pause || null, moveRequest: n.moveRequest || null });
+  if (e) Object.assign(e, { leaveOn: n.leaveOn || '', pause: n.pause || null, moveRequest: n.moveRequest || null, stopRequest: n.stopRequest || null });
   save(); closeModal(); toast(msg); render({ keepScroll: true }); return true;
 }
-Actions.enrolAct = t => enrolAction(t.dataset.id, { action: t.dataset.a }, { undoStop: 'Done — your child stays on the course.', unpause: 'Pause cancelled.', cancelMove: 'Class change request cancelled.' }[t.dataset.a] || 'Saved.');
-Actions.stopCourse = t => openModal({ title: 'Stop this course?', body: h`<p>With ${NOTICE_DAYS} days' notice, the last lesson will be on or before <strong>${fmtDate(isoAdd(todayISO(), NOTICE_DAYS), 'long')}</strong>. You won't be charged for lessons after that, and you can change your mind before then.</p>`, foot: h`<button class="btn btn-outline" data-act="closeModal">Keep the course</button><button class="btn btn-danger" data-act="enrolAct" data-id="${t.dataset.id}" data-a="stop">Stop the course</button>` });
-Actions.pauseCourse = t => openModal({ title: 'Pause this course', body: h`<form data-form="pauseGo" data-id="${t.dataset.id}" novalidate><p>The pause starts on <strong>${fmtDate(isoAdd(todayISO(), NOTICE_DAYS), 'long')}</strong> (${NOTICE_DAYS} days' notice). There are no lessons or charges while paused, and the place is kept.</p>${fld({ name: 'until', label: 'Pause until', type: 'date', req: 1, value: isoAdd(todayISO(), NOTICE_DAYS + 28), attrs: `min="${isoAdd(todayISO(), NOTICE_DAYS + 1)}" max="${isoAdd(todayISO(), NOTICE_DAYS + 120)}"` })}<div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">Pause the course</button></div></form>` });
-Forms.pauseGo = (f, v) => { if (!showErrors(f, v.until ? {} : { until: 'Choose the date lessons start again.' })) return; enrolAction(f.dataset.id, { action: 'pause', until: v.until }, `Paused until ${fmtDate(v.until, 'dmy')}.`); };
+Actions.enrolAct = t => enrolAction(t.dataset.id, { action: t.dataset.a }, { undoStop: 'Stop request cancelled — your child stays on the course.', cancelMove: 'Class change request cancelled.' }[t.dataset.a] || 'Saved.');
+Actions.stopCourse = t => openModal({ title: 'Request to stop this course', body: h`<form data-form="stopGo" data-id="${t.dataset.id}" novalidate><p>We'll send your request to MEA, who will confirm the last lesson date with you. With ${NOTICE_DAYS} days' notice that's on or before <strong>${fmtDate(isoAdd(todayISO(), NOTICE_DAYS), 'long')}</strong>; lessons after the confirmed date aren't charged.</p>${fld({ name: 'reason', label: 'Reason (optional)', type: 'textarea', rows: 2, full: 1, hint: 'Helps us improve — e.g. exams finished, timing doesn’t work.' })}<div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Keep the course</button><button class="btn btn-danger" type="submit">Send request</button></div></form>` });
+Forms.stopGo = (f, v) => enrolAction(f.dataset.id, { action: 'stop', reason: (v.reason || '').trim() }, 'Request sent. MEA will confirm the last lesson date with you.');
 Actions.moveCourse = t => { const e = S.enrolments.find(x => x.id === t.dataset.id), opts = moveOptions(classById(e.classId)); openModal({ title: 'Change class time', body: h`<form data-form="moveGo" data-id="${e.id}" novalidate><p class="muted">Choose another time for the same subject and level. MEA will check the place and confirm the change with you.</p>${fld({ name: 'classId', label: 'New class', type: 'select', req: 1, options: opts.map(c => [c.id, `${clsCourse(c).title} · ${schedText(c).short} · ${teacherName(c)}`]) })}<div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">Request the change</button></div></form>` }); };
 Forms.moveGo = (f, v) => enrolAction(f.dataset.id, { action: 'move', classId: v.classId }, 'Requested. MEA will confirm the new class with you.');
 Actions.cancelEnrol = t => openModal({ title: 'Cancel this request?', body: h`<p>This will remove the request from your account. You can request again later if places are available.</p>`, foot: h`<button class="btn btn-outline" data-act="closeModal">Keep request</button><button class="btn btn-danger" data-act="cancelEnrolYes" data-id="${t.dataset.id}">Cancel request</button>` });
@@ -501,10 +509,15 @@ R('/my-mea/timetable/session/:id', (p, q, u) => {
   };
 }, PR);
 
-Actions.removeKid = t => { const k = childById(t.dataset.id); openModal({ title: `Remove ${k.first}?`, body: h`<p>This removes ${k.first}'s profile, class places and one-to-one requests from your account. Lessons stop straight away. Paid invoices are kept as records. This can't be undone.</p>`, foot: h`<button class="btn btn-outline" data-act="closeModal">Keep ${k.first}</button><button class="btn btn-danger" data-act="removeKidYes" data-id="${k.id}">Remove ${k.first}</button>` }); };
-Actions.removeKidYes = async t => {
-  const id = t.dataset.id; t.disabled = true;
-  const r = await api('account', { method: 'DELETE', body: { childId: id } }); t.disabled = false;
-  if (!r.ok) { toast((r.data && r.data.error) || 'Could not remove — please try again.'); return; }
-  S.children = S.children.filter(k => k.id !== id); S.enrolments = S.enrolments.filter(e => e.childId !== id); save(); closeModal(); toast('Removed.'); go('/my-mea/children');
+Actions.removeKid = t => { const k = childById(t.dataset.id); openModal({ title: `Ask to remove ${k.first}?`, body: h`<form data-form="removeKidGo" data-id="${k.id}" novalidate><p>We'll send your request to MEA. Once it's approved, ${k.first}'s profile, class places and one-to-one requests are removed from your account and lessons stop. Paid invoices are kept as records.</p>${fld({ name: 'reason', label: 'Reason (optional)', type: 'textarea', rows: 2, full: 1 })}<div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Keep ${k.first}</button><button class="btn btn-danger" type="submit">Send request</button></div></form>` }); };
+Forms.removeKidGo = async (f, v) => {
+  const id = f.dataset.id, b = f.querySelector('button[type=submit]'); b.disabled = true;
+  const r = await api('account', { method: 'DELETE', body: { childId: id, reason: (v.reason || '').trim() } }); b.disabled = false;
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not send — please try again.'); return; }
+  const k = childById(id); k.removalRequest = r.data.removalRequest; save(); closeModal(); toast('Request sent. MEA will be in touch.'); render({ keepScroll: true });
+};
+Actions.removeKidCancel = async t => {
+  const r = await api('account', { method: 'DELETE', body: { childId: t.dataset.id, cancel: true } });
+  if (!r.ok) { toast('Could not cancel — please try again.'); return; }
+  childById(t.dataset.id).removalRequest = null; save(); toast('Request cancelled.'); render({ keepScroll: true });
 };

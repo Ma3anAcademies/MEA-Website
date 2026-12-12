@@ -8,7 +8,7 @@ import { listClasses } from "./classes.mjs";
 import { listCourses } from "./courses.mjs";
 import { listTeachers } from "./teachers.mjs";
 import { getPricing } from "./pricing-settings.mjs";
-import { periodTotal, startOfPeriodMonthISO } from "./pricing.mjs";
+import { periodTotal, startOfPeriodMonthISO, monthWindow } from "./pricing.mjs";
 import { createInvoice } from "./invoices.mjs";
 import { freeLessonEligible, minusOneLesson } from "./freelesson.mjs";
 import { invoiceIssued } from "./events.mjs";
@@ -18,7 +18,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 /** Marks what a place has been billed for, so it's never billed for it again. */
 export function billedMarks(e, cls, prices) {
   const p = e.billingPeriod === "term" ? "term" : e.billingPeriod === "custom" ? "custom" : "month";
-  if (p === "month") return { billedMonths: [...new Set([...(e.billedMonths || []), startOfPeriodMonthISO(today(), prices.billingMonthStart)])] };
+  if (p === "month") return { billedMonths: [...new Set([...(e.billedMonths || []), ...monthWindow(cls, today(), prices, e).months])] };
   if (p === "term") return { billedTermEnd: cls.endDate };
   return { customBilled: true };
 }

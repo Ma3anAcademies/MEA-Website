@@ -10,6 +10,7 @@ import { getParent } from "./parents.mjs";
 import { sendNotice } from "./email.mjs";
 import { wants, siteUrl } from "./prefs.mjs";
 import { pushTo } from "./push.mjs";
+import { parentEmailOn } from "./email-settings.mjs";
 
 const store = () => getNamedStore("notifications");
 
@@ -34,11 +35,13 @@ export async function markNotificationsRead(parentId, id) {
 
 const PUSH_TITLE = { Classes: "Class update", Homework: "Homework", Enrolments: "Enrolment update", Announcements: "Announcement", Payments: "Payments" };
 /** Notify (and optionally email) one parent, and send a phone notification if they have the app. email = { subject, heading, paragraphs, button: { label, route } }, pref = which email setting applies. */
-export async function notifyParent(parentId, n, { email, pref = "email", origin } = {}) {
+export async function notifyParent(parentId, n, { email, pref = "email", origin, kind } = {}) {
   try {
     await addNotification(parentId, n);
     await pushTo(parentId, { title: PUSH_TITLE[n.type] || "MEA", body: n.text, url: "/#" + (n.route || "/my-mea") });
     if (!email) return;
+    // Admin decides which kinds of email parents get (Admin → Settings → Emails to parents).
+    if (!(await parentEmailOn(kind || { announcements: "announcements", reminders: "homework" }[pref]))) return;
     const p = await getParent(parentId);
     if (!p || !(pref === "always" || (await wants(parentId, pref)))) return;
     const site = await siteUrl(origin);

@@ -10,7 +10,7 @@ const searchBox = (id, val, on, ph) => h`<div class="field" style="min-width:260
 /* ---- dashboard ---- */
 /* Keeps the admin dashboard current: it fetches the latest requests, invoices and
    enquiries when opened, and again every 90 seconds while it's open. */
-async function refreshAdminData(u) { await Promise.all([mirrorEnrolments(u), mirrorEnquiries(u), canAdmin('invoices') ? mirrorAllInvoices(u) : null, mirrorDirectory(u)]); }
+async function refreshAdminData(u) { await syncCatalog(u); await Promise.all([mirrorEnrolments(u), mirrorEnquiries(u), canAdmin('invoices') ? mirrorAllInvoices(u) : null, mirrorDirectory(u)]); }
 let adminPoll = 0;
 R('/admin', (p, q, u) => {
   const active = new Set(S.enrolments.filter(e => e.status === 'Active').map(e => e.childId)), pend = S.enrolments.filter(e => e.status === 'Pending Confirmation'), wl = S.enrolments.filter(e => e.status === 'Waitlisted');
@@ -21,6 +21,8 @@ R('/admin', (p, q, u) => {
     ...(pend.length ? [[`${plural(pend.length, 'enrolment request')} to approve`, '/admin/enrolments?status=Pending Confirmation']] : []),
     ...(o2o.length ? [[`${plural(o2o.length, 'one-to-one request')} to arrange`, '/admin/enrolments']] : []),
     ...(moves.length ? [[`${plural(moves.length, 'class change request')}`, '/admin/enrolments']] : []),
+    ...(S.enrolments.some(e => e.stopRequest && e.status === 'Active') ? [[plural(S.enrolments.filter(e => e.stopRequest && e.status === 'Active').length, 'request to stop a course', 'requests to stop a course'), '/admin/enrolments']] : []),
+    ...(S.children.some(k => k.removalRequest) ? [[plural(S.children.filter(k => k.removalRequest).length, 'request to remove a child', 'requests to remove a child'), '/admin/enrolments']] : []),
     ...(over.length ? [[`${plural(over.length, 'overdue invoice')} (${money(over.reduce((a, i) => a + invoiceTotals(i).total, 0))})`, '/admin/invoices?f=overdue']] : []),
     ...(newQ.length ? [[plural(newQ.length, 'new support enquiry', 'new support enquiries'), '/admin/support']] : []),
     ...(unread ? [[plural(unread, 'unread message'), '/admin/support?tab=messages']] : []),
@@ -41,36 +43,117 @@ R('/admin', (p, q, u) => {
 /* ---- enrolments ---- */
 R('/admin/enrolments', (p, q, u) => {
   const st = q.status || '', term = (UI.aeq || '').toLowerCase();
-  const list = S.enrolments.filter(e => (!st || e.status === st) && childById(e.childId)).map(e => ({ e, k: childById(e.childId), cl: classById(e.classId) })).filter(x => !term || (x.k.first + ' ' + x.k.last + ' ' + clsCourse(x.cl).title + ' ' + pname(x.k.parentId)).toLowerCase().includes(term)).sort((a, b) => b.e.created.localeCompare(a.e.created)).slice(0, 60);
+  const list = S.enrolments.filter(e => (!st || e.status === st) && childById(e.childId) && classById(e.classId)).map(e => ({ e, k: childById(e.childId), cl: classById(e.classId) })).filter(x => !term || (x.k.first + ' ' + x.k.last + ' ' + clsCourse(x.cl).title + ' ' + pname(x.k.parentId)).toLowerCase().includes(term)).sort((a, b) => b.e.created.localeCompare(a.e.created)).slice(0, 60);
   return adminPage('Enrolments', 'check-square', 'Approve, decline, withdraw, move class and manage the waitlist', h`
   <div class="toolbar"><div class="pills" role="group" aria-label="Filter by status">${['', 'Pending Confirmation', 'Waitlisted', 'Awaiting Payment', 'Active', 'Completed', 'Withdrawn', 'Declined'].map(s => h`<button class="pill" data-act="aeStatus" data-s="${s}" aria-pressed="${st === s}">${s || 'All'}</button>`)}</div><div class="grow"></div>${LIVE_BACKEND ? h`<button class="btn btn-outline btn-sm" data-act="aeRefresh">${ic('refresh')}Refresh</button>` : ''}${searchBox('aeq', UI.aeq, 'aeSearch', 'Search child, parent or course')}</div>
-  ${moveRequestsPanel()}${o2oAdminPanel()}
-  ${tableHTML(['Child', 'Parent', 'Course', 'Class time', 'Requested', 'Status', ''], list.map(({ e, k, cl }) => h`<tr>${td('Child', h`<strong>${k.first} ${k.last}</strong><br><span class="small muted">${k.stage}</span>`)}${td('Parent', pname(k.parentId))}${td('Course', clsCourse(cl).title)}${td('Class time', schedText(cl).short)}${td('Requested', fmtDate(e.created, 'dm'))}${td('Status', h`${statusChip(e.status)}${enrolNote(e)}`)}${td('', h`<div class="row" style="gap:6px;justify-content:flex-end">${e.status === 'Pending Confirmation' ? h`<button class="btn btn-primary btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Active">Approve</button><button class="btn btn-danger btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Declined">Decline</button>` : ''}${e.status === 'Waitlisted' ? h`<button class="btn btn-primary btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Active">Offer place</button>` : ''}${['Active', 'Pending Confirmation', 'Awaiting Payment', 'Waitlisted'].includes(e.status) ? h`<button class="btn btn-outline btn-sm" data-act="aeMove" data-id="${e.id}">Move</button>` : ''}${['Active', 'Awaiting Payment'].includes(e.status) ? h`<button class="btn btn-outline btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Withdrawn">Withdraw</button>` : ''}</div>`, 'act')}</tr>`), { empty: 'No enrolments match.' })}<p class="form-note">Showing the latest ${list.length}. Filter or search to narrow down.${LIVE_BACKEND ? ' New requests from families elsewhere won\u2019t appear automatically \u2014 use Refresh to check for them.' : ''}</p>`);
+  ${familyRequestsPanel()}${o2oAdminPanel()}
+  ${tableHTML(['Child', 'Parent', 'Course', 'Class time', 'Requested', 'Status', ''], list.map(({ e, k, cl }) => h`<tr>${td('Child', h`<strong>${k.first} ${k.last}</strong><br><span class="small muted">${k.stage}</span>`)}${td('Parent', pname(k.parentId))}${td('Course', clsCourse(cl).title)}${td('Class time', schedText(cl).short)}${td('Requested', fmtDate(e.created, 'dm'))}${td('Status', h`${statusChip(e.status)}${enrolNote(e)}`)}${td('', h`<div class="row" style="gap:6px;justify-content:flex-end">${e.status === 'Pending Confirmation' ? h`<button class="btn btn-primary btn-sm" data-act="aeDetails" data-id="${e.id}">Review &amp; approve</button><button class="btn btn-danger btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Declined">Decline</button>` : ''}${e.status === 'Waitlisted' ? h`<button class="btn btn-primary btn-sm" data-act="aeDetails" data-id="${e.id}">Review &amp; offer place</button>` : ''}${!['Pending Confirmation', 'Waitlisted'].includes(e.status) ? h`<button class="btn btn-ghost btn-sm" data-act="aeDetails" data-id="${e.id}">Details</button>` : ''}${['Active', 'Pending Confirmation', 'Awaiting Payment', 'Waitlisted'].includes(e.status) ? h`<button class="btn btn-outline btn-sm" data-act="aeMove" data-id="${e.id}">Move</button>` : ''}${['Active', 'Awaiting Payment'].includes(e.status) ? h`<button class="btn btn-outline btn-sm" data-act="aeSet" data-id="${e.id}" data-s="Withdrawn">Withdraw</button>` : ''}</div>`, 'act')}</tr>`), { empty: 'No enrolments match.' })}<p class="form-note">Showing the latest ${list.length}. Filter or search to narrow down.${LIVE_BACKEND ? ' New requests from families elsewhere won\u2019t appear automatically \u2014 use Refresh to check for them.' : ''}</p>`);
 }, AR);
 /* Leaving date / pause / class-change request a family has set, shown under the status. */
 function enrolNote(e) {
   const bits = [];
-  if (e.leaveOn) bits.push(`Leaving after ${fmtDate(e.leaveOn, 'dm')}`);
+  if (e.freeOnly) bits.push('Free lesson only');
+  if (e.leaveOn && e.status === 'Active') bits.push(`Leaving after ${fmtDate(e.leaveOn, 'dm')}`);
   if (e.pause) bits.push(`Paused ${fmtDate(e.pause.from, 'dm')} – ${fmtDate(e.pause.until, 'dm')}`);
+  if (e.stopRequest) bits.push('Asked to stop');
   if (e.moveRequest) bits.push('Asked to change class');
+  if (e.endReason && !['Active', 'Pending Confirmation', 'Waitlisted', 'Awaiting Payment'].includes(e.status)) bits.push('Reason: ' + e.endReason);
   return bits.length ? h`<div class="small muted" style="margin-top:4px">${bits.join(' · ')}</div>` : '';
 }
-function moveRequestsPanel() {
-  const rs = S.enrolments.filter(e => e.moveRequest && e.status === 'Active' && childById(e.childId) && classById(e.classId));
-  if (!rs.length) return '';
-  return h`<section class="panel" style="margin-bottom:18px"><h2><span class="l">${ic('refresh')}Class change requests</span></h2><div class="list">${rs.map(e => { const k = childById(e.childId), from = classById(e.classId), to = classById(e.moveRequest.classId); return h`<div class="li"><div class="grow"><div class="t">${k.first} ${k.last} · ${clsCourse(from).title}</div><div class="s">From ${schedText(from).short} → ${to ? `${clsCourse(to).title}, ${schedText(to).short} (${filledCount(to)}/${to.capacity} seats)` : 'a class that no longer exists'}</div><div class="s">${pname(k.parentId)}</div></div><button class="btn btn-primary btn-sm" data-act="moveReq" data-id="${e.id}" data-a="approveMove" ${to ? '' : raw('disabled')}>Move them</button><button class="btn btn-outline btn-sm" data-act="moveReq" data-id="${e.id}" data-a="dismissMove">Decline</button></div>`; })}</div></section>`;
+/* Requests from families that need MEA's decision: stopping a course, changing class,
+   removing a child from their account. */
+function familyRequestsPanel() {
+  const stops = S.enrolments.filter(e => e.stopRequest && e.status === 'Active' && childById(e.childId) && classById(e.classId));
+  const moves = S.enrolments.filter(e => e.moveRequest && e.status === 'Active' && childById(e.childId) && classById(e.classId));
+  const kids = S.children.filter(k => k.removalRequest);
+  if (!stops.length && !moves.length && !kids.length) return '';
+  const row = (title, sub, btns) => h`<div class="li"><div class="grow"><div class="t">${title}</div><div class="s">${sub}</div></div><div class="row" style="gap:6px;flex-wrap:wrap">${btns}</div></div>`;
+  return h`<section class="panel" style="margin-bottom:18px"><h2><span class="l">${ic('inbox')}Requests from families</span>${chip(String(stops.length + moves.length + kids.length), 'chip-yellow')}</h2><div class="list">
+    ${stops.map(e => { const k = childById(e.childId), cl = classById(e.classId); return row(h`${chip('Stop course', 'chip-pink')} ${k.first} ${k.last} · ${clsCourse(cl).title}`, h`${pname(k.parentId)} · asked ${fmtDate(new Date(e.stopRequest.at).toISOString().slice(0, 10), 'dm')} · last lesson on or before ${fmtDate(e.stopRequest.leaveOn, 'dmy')}${e.stopRequest.reason ? ' · “' + e.stopRequest.reason + '”' : ''}`, h`<button class="btn btn-primary btn-sm" data-act="stopReq" data-id="${e.id}" data-a="approveStop">Approve</button><button class="btn btn-outline btn-sm" data-act="stopReq" data-id="${e.id}" data-a="dismissStop">Decline</button><button class="btn btn-ghost btn-sm" data-act="aeDetails" data-id="${e.id}">Details</button>`); })}
+    ${moves.map(e => { const k = childById(e.childId), from = classById(e.classId), to = classById(e.moveRequest.classId); return row(h`${chip('Change class', 'chip-blue')} ${k.first} ${k.last} · ${clsCourse(from).title}`, h`${pname(k.parentId)} · from ${schedText(from).short} to ${to ? `${clsCourse(to).title}, ${schedText(to).short} (${seatsLeft(to)} place${seatsLeft(to) === 1 ? '' : 's'} left)` : 'a class that no longer exists'}`, h`<button class="btn btn-primary btn-sm" data-act="moveReq" data-id="${e.id}" data-a="approveMove">Approve</button><button class="btn btn-outline btn-sm" data-act="moveReq" data-id="${e.id}" data-a="dismissMove">Decline</button>`); })}
+    ${kids.map(k => row(h`${chip('Remove child', 'chip-pink')} ${k.first} ${k.last}`, h`${pname(k.parentId)} · asked ${fmtDate(new Date(k.removalRequest.at).toISOString().slice(0, 10), 'dm')}${k.removalRequest.reason ? ' · “' + k.removalRequest.reason + '”' : ''} · removes their profile, places and requests`, h`<button class="btn btn-danger btn-sm" data-act="kidRemovalReq" data-id="${k.id}" data-a="approveChildRemoval">Approve</button><button class="btn btn-outline btn-sm" data-act="kidRemovalReq" data-id="${k.id}" data-a="dismissChildRemoval">Decline</button><a class="btn btn-ghost btn-sm" href="#/admin/families/child/${k.id}">Profile</a>`))}
+  </div></section>`;
 }
 Actions.moveReq = async t => {
   const e = S.enrolments.find(x => x.id === t.dataset.id), a = t.dataset.a;
-  if (LIVE_BACKEND && e.live) { const r = await api('enrolments', { method: 'PATCH', body: { id: e.id, action: a } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not update — please try again.'); return; } Object.assign(e, { classId: r.data.enrolment.classId, moveRequest: null }); }
+  const reason = a === 'dismissMove' ? await askReason({ title: 'Decline class change', intro: 'Tell the family why (kept in the child’s history).', confirm: 'Decline request' }) : '';
+  if (reason === null) return;
+  if (LIVE_BACKEND && e.live) { const r = await api('enrolments', { method: 'PATCH', body: { id: e.id, action: a, reason } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not update — please try again.'); return; } Object.assign(e, { classId: r.data.enrolment.classId, moveRequest: null, history: r.data.enrolment.history || e.history, pastClassIds: r.data.enrolment.pastClassIds || e.pastClassIds }); }
   else { if (a === 'approveMove') e.classId = e.moveRequest.classId; e.moveRequest = null; }
   save(); toast(a === 'approveMove' ? 'Moved. The family has been emailed.' : 'Request declined.'); render({ keepScroll: true });
 };
-function o2oAdminPanel() {
-  const rs = (S.o2o || []).filter(x => childById(x.childId)).sort((a, b) => (a.status === 'Requested' ? 0 : 1) - (b.status === 'Requested' ? 0 : 1) || (b.created || '').localeCompare(a.created || '')).slice(0, 30);
-  if (!rs.length) return '';
-  return h`<section class="panel" style="margin-bottom:18px"><h2><span class="l">${ic('user')}One-to-one requests</span></h2><div class="list">${rs.map(x => { const k = childById(x.childId), par = userById(x.parentId); return h`<div class="li"><div class="grow"><div class="t">${k.first} ${k.last} · ${subj(x.subject).name} (${levelName(x.level)}${x.board ? ', ' + x.board : ''})</div><div class="s">${pname(k.parentId)}${par && par.phone ? ' · ' + par.phone : ''} · ${money(x.pricePerLesson)}/lesson</div><div class="s">Free: ${o2oSummary(x.slots)}</div>${x.status === 'Arranged' && x.classId && classById(x.classId) ? h`<div class="s"><strong>${pname(classById(x.classId).teacherId)}</strong> · ${schedText(classById(x.classId)).short}</div>` : ''}${x.note ? h`<div class="s">Note: ${x.note}</div>` : ''}</div>${chip(x.status, x.status === 'Arranged' ? 'chip-green' : x.status === 'Requested' ? 'chip-yellow' : 'chip-grey')}${x.status === 'Requested' ? h`<button class="btn btn-primary btn-sm" data-act="o2oArrange" data-id="${x.id}">Arrange lesson</button><button class="btn btn-danger btn-sm" data-act="o2oSet" data-id="${x.id}" data-s="Declined">Decline</button>` : ''}</div>`; })}</div></section>`;
+Actions.stopReq = async t => {
+  const e = S.enrolments.find(x => x.id === t.dataset.id), a = t.dataset.a, k = childById(e.childId);
+  const body = { id: e.id, action: a };
+  if (a === 'dismissStop') { const reason = await askReason({ title: 'Decline stop request', intro: `Tell ${pname(k.parentId)} why. They're emailed this.`, confirm: 'Decline request' }); if (reason === null) return; body.reason = reason; }
+  else { const v = await askReason({ title: `Approve: ${k.first} stops ${clsCourse(classById(e.classId)).title}`, intro: 'Lessons after the leaving date aren’t charged. The family is emailed the date.', label: 'Note (optional)', optional: true, date: { label: 'Last lesson on or before', value: e.stopRequest.leaveOn }, confirm: 'Approve' }); if (v === null) return; body.reason = v.reason; body.leaveOn = v.date; }
+  const r = await api('enrolments', { method: 'PATCH', body }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not update — please try again.'); return; }
+  Object.assign(e, { stopRequest: null, leaveOn: r.data.enrolment.leaveOn || '', history: r.data.enrolment.history || e.history }); save();
+  toast(a === 'approveStop' ? `Approved. Leaving after ${fmtDate(e.leaveOn, 'dmy')}; the family has been emailed.` : 'Declined. The family has been told why.'); render({ keepScroll: true });
+};
+Actions.kidRemovalReq = async t => {
+  const k = childById(t.dataset.id), a = t.dataset.a;
+  const reason = await askReason(a === 'dismissChildRemoval' ? { title: `Decline removing ${k.first}`, intro: 'Tell the family why. They’re emailed this.', confirm: 'Decline request' } : { title: `Remove ${k.first} ${k.last}?`, intro: 'This removes their profile, class places, one-to-one requests and homework, and can’t be undone. The family is emailed.', label: 'Note (optional)', optional: true, confirm: 'Remove child', danger: true });
+  if (reason === null) return;
+  const r = await api('admin-accounts', { method: 'POST', body: { action: a, id: k.id, reason } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not update — please try again.'); return; }
+  if (a === 'approveChildRemoval') { S.enrolments = S.enrolments.filter(e => e.childId !== k.id); S.o2o = (S.o2o || []).filter(o => o.childId !== k.id); S.children = S.children.filter(c => c.id !== k.id); }
+  else k.removalRequest = null;
+  save(); toast(a === 'approveChildRemoval' ? `${k.first} has been removed.` : 'Declined. The family has been told why.'); render({ keepScroll: true });
+};
+
+/* Everything about one place, before approving it (or any time after): who, which class,
+   how they chose to pay, whether the first lesson is free, what happens on approval,
+   and its history. */
+function billingChoice(e, cl) {
+  if (e.freeOnly) return { label: 'Free lesson only', lessons: 1 };
+  if (e.billingPeriod === 'term') return { label: 'Pay termly', ...periodTotal(cl, 'term') };
+  if (e.billingPeriod === 'custom') return { label: e.customUntil ? `Custom: every lesson until ${fmtDate(e.customUntil, 'dmy')}` : `Custom: ${plural(e.customLessons || 1, 'lesson')}`, ...customPeriodTotal(cl, { lessons: e.customUntil ? undefined : e.customLessons, until: e.customUntil || undefined }) };
+  return { label: 'Pay monthly', ...periodTotal(cl, 'month') };
 }
+Actions.aeDetails = t => {
+  const e = S.enrolments.find(x => x.id === t.dataset.id); if (!e) return;
+  const k = childById(e.childId), cl = classById(e.classId), co = clsCourse(cl), par = userById(k.parentId), pending = ['Pending Confirmation', 'Waitlisted'].includes(e.status);
+  const free = pending ? freeLessonLikely(k.id, cl) : !!e.freeLessonApplied, bc = billingChoice(e, cl), fee = classFee(cl), lessons = bc.lessons || 0;
+  const gross = Math.round(fee * lessons * 100) / 100, bundle = +e.bundleDiscountPct || 0, afterFree = free ? Math.max(0, gross - fee) : gross, toPay = bundle ? Math.round(afterFree * (1 - bundle / 100) * 100) / 100 : afterFree;
+  const discounts = ((par && par.discounts) || []).filter(d => !d.usedOn), other = S.enrolments.filter(x => x.childId === k.id && x.id !== e.id && ['Active', 'Awaiting Payment', 'Pending Confirmation'].includes(x.status) && classById(x.classId));
+  const outcome = !pending ? '' : free ? (lessons <= 1 ? `${k.first} goes straight onto the class. The first lesson is free and nothing is charged.` : `${k.first} goes straight onto the class with nothing to pay first. An invoice for the other ${plural(lessons - 1, 'lesson')} (${money(toPay)}) is sent, due 2 days after the free lesson.`) : `An invoice for ${money(toPay)} (${plural(lessons, 'lesson')}) is sent, due in 5 days. The place is held as “Awaiting Payment” and becomes Active once it’s paid.`;
+  const mm = stageMismatch(k, co), filled = filledCount(cl);
+  openModal({ title: `${k.first} ${k.last} · ${co.title}`, wide: true, body: h`
+    ${mm ? h`<div class="alert alert-warn" style="margin-bottom:12px">${ic('alert-triangle')}<span><strong>Different stage:</strong> ${k.first} is ${k.stage} (${SYS[k.sys].short}); this class is ${levelName(co.level)} (${SYS[co.sys].short}).</span></div>` : ''}
+    ${pending && avail(cl).k === 'full' ? h`<div class="alert alert-warn" style="margin-bottom:12px">${ic('alert-triangle')}<span>This class is full (${filled}/${cl.capacity}). Increase the capacity or move the request before approving.</span></div>` : ''}
+    <div class="cols-2" style="gap:18px"><div><h3 class="h3s">Child &amp; family</h3><dl class="kv"><dt>Child</dt><dd><a href="#/admin/families/child/${k.id}">${k.first} ${k.last}</a> · ${k.stage} (${SYS[k.sys].short})</dd><dt>Parent</dt><dd>${par ? h`<a href="#/admin/families/parent/${par.id}">${par.name}</a><br><span class="small muted">${par.email}${par.phone ? ' · ' + par.phone : ''}</span>` : '—'}</dd><dt>Other courses</dt><dd>${other.length ? other.map(x => clsCourse(classById(x.classId)).title + ' (' + x.status + ')').join(', ') : 'None'}</dd>${discounts.length ? h`<dt>Account discounts</dt><dd>${discounts.map(d => discountLabel(d.type)).join(', ')} — taken off their next invoice</dd>` : ''}</dl>
+      <h3 class="h3s">Class</h3><dl class="kv"><dt>Course</dt><dd>${co.title} · ${subj(co.subject).name}, ${levelName(co.level)}</dd><dt>When</dt><dd>${schedText(cl).short}</dd><dt>Dates</dt><dd>${fmtDate(cl.startDate, 'dmy')} – ${fmtDate(cl.endDate, 'dmy')}</dd><dt>Teacher</dt><dd>${teacherName(cl)}</dd><dt>Places</dt><dd>${filled} of ${cl.capacity} taken</dd></dl></div>
+    <div><h3 class="h3s">Request &amp; billing</h3><dl class="kv"><dt>Status</dt><dd>${statusChip(e.status)}</dd><dt>Requested</dt><dd>${fmtDate(e.created, 'dmy')}</dd><dt>Billing choice</dt><dd><strong>${bc.label}</strong>${e.billingPeriod === 'month' && bc.extended ? h`<br><span class="small muted">${bc.coverNote}</span>` : ''}</dd><dt>Lessons</dt><dd>${lessons} × ${money(fee)}</dd><dt>First lesson free?</dt><dd>${free ? h`<strong class="free-txt">Yes</strong> — first lesson with ${teacherOf(cl).missing ? 'this class' : teacherName(cl)}` : 'No'}</dd>${bundle ? h`<dt>Multi-course discount</dt><dd>${bundle}%</dd>` : ''}${pending ? h`<dt><strong>To pay</strong></dt><dd><strong>${money(toPay)}</strong>${free && lessons > 1 ? ' after the free lesson' : ''}</dd>` : ''}${e.leaveOn ? h`<dt>Leaving</dt><dd>On or before ${fmtDate(e.leaveOn, 'dmy')}</dd>` : ''}${e.endedOn ? h`<dt>Ended</dt><dd>${fmtDate(e.endedOn, 'dmy')}${e.endReason ? ' — ' + e.endReason : ''}</dd>` : ''}</dl>
+      ${outcome ? h`<div class="alert alert-info" style="margin-top:10px">${ic('info')}<span><strong>If you approve:</strong> ${outcome}</span></div>` : ''}
+      ${historyList(e)}</div></div>`,
+    foot: pending ? h`<button class="btn btn-outline" data-act="closeModal">Close</button><button class="btn btn-danger" data-act="aeSet" data-id="${e.id}" data-s="Declined">Decline</button><button class="btn btn-primary" data-act="aeApprove" data-id="${e.id}">${e.status === 'Waitlisted' ? 'Offer place' : 'Approve'}</button>` : h`<button class="btn btn-primary" data-act="closeModal">Close</button>` });
+};
+Actions.aeApprove = async t => { closeModal(); await Actions.aeSet({ dataset: { id: t.dataset.id, s: 'Active' } }); };
+const discountLabel = type => type === 'group' ? (SITE.groupDiscountLabel || 'Group of 6') : (SITE.referralDiscountLabel || 'Refer a friend');
+const discountPct = type => type === 'group' ? (SITE.groupDiscount ?? 50) : (SITE.referralDiscount ?? 5);
+/* A place's history: each change, when, by whom and why. */
+function historyList(e) {
+  const hs = (e.history || []).slice().reverse();
+  if (!hs.length) return '';
+  return h`<h3 class="h3s" style="margin-top:14px">History</h3><ol class="hist">${hs.map(x => h`<li><span class="small muted">${new Date(x.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</span> <strong>${x.status}</strong>${x.detail ? h` <span class="small muted">· ${x.detail}</span>` : ''}${x.by ? h` <span class="small muted">· ${x.by}</span>` : ''}${x.reason ? h`<div class="small">“${x.reason}”</div>` : ''}</li>`)}</ol>`;
+}
+function o2oAdminPanel() {
+  const all = (S.o2o || []).filter(x => childById(x.childId)).sort((a, b) => (b.created || '').localeCompare(a.created || ''));
+  const open = all.filter(x => x.status === 'Requested'), past = all.filter(x => x.status !== 'Requested');
+  if (!all.length) return '';
+  const row = x => { const k = childById(x.childId), par = userById(x.parentId); return h`<div class="li"><div class="grow"><div class="t">${k.first} ${k.last} · ${subj(x.subject).name} (${levelName(x.level)}${x.board ? ', ' + x.board : ''})</div><div class="s">${pname(k.parentId)}${par && par.phone ? ' · ' + par.phone : ''} · ${money(x.pricePerLesson)}/lesson</div><div class="s">Free: ${o2oSummary(x.slots)}</div>${x.status === 'Arranged' && x.classId && classById(x.classId) ? h`<div class="s"><strong>${pname(classById(x.classId).teacherId)}</strong> · ${schedText(classById(x.classId)).short}</div>` : ''}${x.note ? h`<div class="s">Note: ${x.note}</div>` : ''}</div>${chip(x.status, x.status === 'Arranged' ? 'chip-green' : x.status === 'Requested' ? 'chip-yellow' : 'chip-grey')}${x.status === 'Requested' ? h`<button class="btn btn-primary btn-sm" data-act="o2oArrange" data-id="${x.id}">Arrange lesson</button><button class="btn btn-danger btn-sm" data-act="o2oSet" data-id="${x.id}" data-s="Declined">Decline</button>` : h`<button class="btn btn-ghost btn-sm" data-act="o2oRemove" data-id="${x.id}" title="Remove from this list (the arranged lesson is kept)">${ic('x')}Remove</button>`}</div>`; };
+  return h`<section class="panel" style="margin-bottom:18px"><h2><span class="l">${ic('user')}One-to-one requests</span>${open.length ? chip(open.length + ' to arrange', 'chip-yellow') : ''}</h2>
+    ${open.length ? h`<div class="list">${open.map(row)}</div>` : h`<p class="muted mb0">No requests waiting to be arranged.</p>`}
+    ${past.length ? h`<div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="link-btn" data-act="o2oPast">${UI.o2oPast ? 'Hide' : 'Show'} past requests (${past.length})</button>${UI.o2oPast ? h`<button class="btn btn-ghost btn-sm" data-act="o2oClearPast">${ic('trash')}Remove all past requests</button>` : ''}</div>${UI.o2oPast ? h`<div class="list" style="margin-top:8px">${past.map(row)}</div>` : ''}` : ''}</section>`;
+}
+Actions.o2oPast = () => { UI.o2oPast = !UI.o2oPast; render({ keepScroll: true }); };
+async function o2oDelete(ids) {
+  const live = (S.o2o || []).filter(x => ids.includes(x.id) && x.live).map(x => x.id);
+  if (LIVE_BACKEND && live.length) { const r = await api('onetoone', { method: 'DELETE', body: { ids: live } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not remove — please try again.'); return false; } }
+  S.o2o = (S.o2o || []).filter(x => !ids.includes(x.id)); save(); return true;
+}
+Actions.o2oRemove = async t => { if (await o2oDelete([t.dataset.id])) { toast('Removed from the list. Any arranged lesson is unchanged.'); render({ keepScroll: true }); } };
+Actions.o2oClearPast = async () => { const ids = (S.o2o || []).filter(x => x.status !== 'Requested').map(x => x.id); if (await o2oDelete(ids)) { toast(`${plural(ids.length, 'past request')} removed. Arranged lessons are unchanged.`); render({ keepScroll: true }); } };
 /* Arranging a one-to-one request turns it into a real lesson: a private class
    (capacity 1) with the chosen teacher and slot, and an enrolment for the child
    that follows the normal pay-first rule. Teacher, timetables and invoices then
@@ -137,21 +220,26 @@ Forms.o2oSetGo = async (f, v) => {
   if (LIVE_BACKEND && x.live) { const r = await api('onetoone', { method: 'PATCH', body: { id: x.id, status: f.dataset.s, note } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not update — please try again.'); return; } }
   x.status = f.dataset.s; x.note = note; save(); closeModal(); toast('Request updated.'); render({ keepScroll: true });
 };
-Actions.aeRefresh = async () => { toast('Checking for new requests…'); await mirrorDirectory(me()); await mirrorEnrolments(me()); render({ keepScroll: true }); toast('Up to date.'); };
+Actions.aeRefresh = async () => { toast('Checking for new requests…'); await syncCatalog(me()); await mirrorDirectory(me()); await Promise.all([mirrorEnrolments(me()), mirrorO2O()]); render({ keepScroll: true }); toast('Up to date.'); };
 Actions.aeStatus = t => setQuery({ status: t.dataset.s });
 Changes.aeSearch = el => { UI.aeq = el.value; render({ keepScroll: true }); };
 Actions.aeSet = async t => {
   const e = S.enrolments.find(x => x.id === t.dataset.id), cl = classById(e.classId), co = clsCourse(cl), k = childById(e.childId), s = t.dataset.s;
   if (s === 'Active' && seatsLeft(cl) === 0 && e.status !== 'Pending Confirmation') { toast('This class is full. Increase the capacity first.'); return; }
   if (s === 'Active' && e.status === 'Pending Confirmation' && filledCount(cl) > cl.capacity) { toast('This class is over capacity.'); return; }
-  let newStatus = s, invoice = null, freeL = false;
+  let newStatus = s, invoice = null, freeL = false, reason = '';
+  if (['Declined', 'Withdrawn', 'Completed', 'Cancelled'].includes(s)) {
+    reason = await askReason({ title: s === 'Declined' ? `Decline ${k.first}'s request` : `Remove ${k.first} from ${co.title}`, intro: s === 'Declined' ? 'Tell the family why. It’s kept in the child’s history and sent to the family.' : 'Their place is freed up and they won’t be billed for this course from the next invoice run. The reason is kept in the child’s course history.', confirm: s === 'Declined' ? 'Decline' : 'Remove from course', danger: true });
+    if (reason === null) return;
+  }
   if (LIVE_BACKEND && e.live) {
-    const r = await api('enrolments', { method: 'PATCH', body: { id: e.id, status: s } });
+    const r = await api('enrolments', { method: 'PATCH', body: { id: e.id, status: s, reason } });
     if (!r.ok) { toast((r.data && r.data.error) || 'Could not update — please try again.'); return; }
     // Approving/offering a place ("Active") doesn't put the child straight on the roster
     // any more — the backend bills the first payment and hands back "Awaiting Payment"
     // instead, so reflect whatever status actually came back, not what was requested.
     newStatus = r.data.enrolment.status; invoice = r.data.invoice || null; freeL = !!r.data.freeLesson;
+    Object.assign(e, { history: r.data.enrolment.history || e.history, endedOn: r.data.enrolment.endedOn || '', endReason: r.data.enrolment.endReason || '', activeFrom: r.data.enrolment.activeFrom || e.activeFrom, freeLessonApplied: !!r.data.enrolment.freeLessonApplied });
   }
   e.status = newStatus;
   const txt = freeL
@@ -172,20 +260,19 @@ Actions.aeSet = async t => {
    place (or one awaiting payment) is withdrawn; a request not yet approved is declined. */
 Actions.childUnenrol = t => {
   const e = S.enrolments.find(x => x.id === t.dataset.id); if (!e) return;
-  const k = childById(e.childId), co = clsCourse(classById(e.classId)), s = ['Active', 'Awaiting Payment'].includes(e.status) ? 'Withdrawn' : 'Declined';
-  openModal({ title: 'Remove from course', body: h`<p>Remove <strong>${k.first} ${k.last}</strong> from <strong>${co.title}</strong>? ${s === 'Withdrawn' ? 'Their place is freed up and they won’t be billed for this course from the next invoice run.' : 'Their request will be declined.'} Any invoice already sent isn’t changed.</p>`,
-    foot: h`<button class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-danger" data-act="childUnenrolGo" data-id="${e.id}" data-s="${s}">Remove from course</button>` });
+  Actions.aeSet({ dataset: { id: e.id, s: ['Active', 'Awaiting Payment'].includes(e.status) ? 'Withdrawn' : 'Declined' } });
 };
-Actions.childUnenrolGo = async t => { closeModal(); await Actions.aeSet(t); };
 Actions.aeMove = t => {
   const e = S.enrolments.find(x => x.id === t.dataset.id), co = clsCourse(classById(e.classId)), opts = S.classes.filter(c => clsCourse(c).level === co.level && clsCourse(c).sys === co.sys && c.id !== e.classId);
-  openModal({ title: 'Move to another class', body: h`<p>Choose a class at the same level.</p><div class="field"><label for="mv">New class</label><select class="sel" id="mv">${opts.map(c => h`<option value="${c.id}">${clsCourse(c).title} · ${schedText(c).short}</option>`)}</select></div>`, foot: h`<button class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" data-act="aeMoveGo" data-id="${e.id}">Move</button>` });
+  openModal({ title: 'Move to another class', body: h`<p>Choose a class at the same level.</p><div class="field"><label for="mv">New class</label><select class="sel" id="mv">${opts.map(c => h`<option value="${c.id}">${clsCourse(c).title} · ${schedText(c).short}</option>`)}</select></div><div class="field" style="margin-top:12px"><label for="mvr">Reason <span class="req">*</span></label><textarea class="inp" id="mvr" rows="2" placeholder="Kept in the child's course history"></textarea><div class="err" id="err_mvr" hidden></div></div>`, foot: h`<button class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" data-act="aeMoveGo" data-id="${e.id}">Move</button>` });
 };
 Actions.aeMoveGo = async t => {
-  const e = S.enrolments.find(x => x.id === t.dataset.id), newClassId = $('#mv').value;
+  const e = S.enrolments.find(x => x.id === t.dataset.id), newClassId = $('#mv').value, reason = ($('#mvr').value || '').trim();
+  if (!reason) { const er = $('#err_mvr'); if (er) { er.hidden = false; er.textContent = 'Please add a reason.'; } return; }
   if (LIVE_BACKEND && e.live) {
-    const r = await api('enrolments', { method: 'PATCH', body: { id: e.id, classId: newClassId } });
+    const r = await api('enrolments', { method: 'PATCH', body: { id: e.id, classId: newClassId, reason } });
     if (!r.ok) { toast((r.data && r.data.error) || 'Could not move — please try again.'); return; }
+    Object.assign(e, { history: r.data.enrolment.history || e.history, pastClassIds: r.data.enrolment.pastClassIds || e.pastClassIds });
   }
   e.classId = newClassId; save(); closeModal(); toast('Moved to the new class.'); render({ keepScroll: true });
 };
@@ -210,7 +297,25 @@ function classForm(cl, preset = {}) {
     ${fld({ name: 'fee', label: 'Fee override (£/lesson)', type: 'number', value: c.feeOverride ?? '', hint: 'Leave blank to use the level price.', attrs: 'min="0" step="0.5"' })}${fld({ name: 'meeting', label: 'Class meeting link', type: 'url', value: c.meetingUrl, ph: 'https://…', hint: 'Zoom or Google Meet. Shown to enrolled families only.' })}
     ${fld({ name: 'status', label: 'Status', type: 'select', value: c.status, options: ['Running', 'Paused', 'Ended'] })}${fld({ name: 'open', label: 'Enrolment', type: 'select', value: c.enrolOpen ? 'open' : 'closed', options: [['open', 'Open'], ['closed', 'Closed']] })}</div>
     <div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">${cl ? 'Save class' : 'Create class'}</button></div></form>
-    ${cl ? upcomingLessonsPanel(cl) : ''}`;
+    ${cl ? upcomingLessonsPanel(cl) : ''}${cl ? classPeoplePanel(cl) : ''}`;
+}
+/* Who's in a class now, who used to be (left, finished, or moved to another class), and
+   its past teachers with the reason each was changed. */
+const ENDED_ST = ['Completed', 'Withdrawn', 'Cancelled', 'Declined'];
+function pastStudentsOf(classIds) {
+  const ids = new Set(classIds);
+  return S.enrolments.filter(e => (ids.has(e.classId) && ENDED_ST.includes(e.status) && e.status !== 'Declined') || (e.pastClassIds || []).some(c => ids.has(c))).filter(e => childById(e.childId) && classById(e.classId));
+}
+function pastLine(e, classIds) {
+  const k = childById(e.childId), moved = !classIds.includes(e.classId);
+  return h`<div class="li"><div class="grow"><div class="t"><a href="#/admin/families/child/${k.id}">${k.first} ${k.last}</a> <span class="small muted">${k.stage}</span></div><div class="s">${moved ? `Moved to ${clsCourse(classById(e.classId)).title} (${schedText(classById(e.classId)).short})` : `${e.status}${e.endedOn ? ' ' + fmtDate(e.endedOn, 'dmy') : ''}`}${e.endReason && !moved ? ' · ' + e.endReason : ''}</div></div><button type="button" class="btn btn-ghost btn-sm" data-act="aeDetails" data-id="${e.id}">History</button></div>`;
+}
+function classPeoplePanel(cl) {
+  const now = S.enrolments.filter(e => e.classId === cl.id && ['Active', 'Awaiting Payment'].includes(e.status) && childById(e.childId)), past = pastStudentsOf([cl.id]), th = (cl.teacherHistory || []).slice().reverse();
+  return h`<fieldset class="fs"><legend>Students &amp; history</legend>
+    <h3 class="h3s">Current students (${now.length})</h3>${now.length ? h`<div class="list">${now.map(e => { const k = childById(e.childId); return h`<div class="li"><div class="grow"><div class="t"><a href="#/admin/families/child/${k.id}">${k.first} ${k.last}</a> <span class="small muted">${k.stage}</span></div><div class="s">${e.status}${e.activeFrom ? ' since ' + fmtDate(e.activeFrom, 'dmy') : ''}${e.leaveOn ? ' · leaving after ' + fmtDate(e.leaveOn, 'dmy') : ''}</div></div></div>`; })}</div>` : h`<p class="muted small">No students yet.</p>`}
+    <h3 class="h3s" style="margin-top:12px">Past students (${past.length})</h3>${past.length ? h`<div class="list">${past.map(e => pastLine(e, [cl.id]))}</div>` : h`<p class="muted small">None yet.</p>`}
+    ${th.length ? h`<h3 class="h3s" style="margin-top:12px">Teacher changes</h3><ol class="hist">${th.map(x => h`<li><span class="small muted">${new Date(x.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</span> ${x.from ? pname(x.from) : 'No teacher'} → <strong>${x.to ? pname(x.to) : 'no teacher'}</strong>${x.by ? h` <span class="small muted">· ${x.by}</span>` : ''}${x.reason ? h`<div class="small">“${x.reason}”</div>` : ''}</li>`)}</ol>` : ''}</fieldset>`;
 }
 /* Cancel a single lesson (holiday, teacher ill…): it disappears from timetables, invoices
    and pay, and the families and teacher are told. Cancelled lessons can be restored. */
@@ -287,7 +392,12 @@ Forms.classForm = async (f, v) => {
   if (!showErrors(f, e)) return;
   if (f.dataset.id) {
     const c = classById(f.dataset.id), patch = { teacherId: v.teacher, capacity: +v.capacity, days, startDate: v.startDate, endDate: v.endDate, feeOverride: v.fee === '' ? null : +v.fee, meetingUrl: v.meeting, status: v.status, enrolOpen: v.open === 'open' };
-    if (LIVE_BACKEND && c.live) { const r = await api('classes', { method: 'PATCH', body: { id: c.id, ...patch } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } }
+    let reason = '';
+    if (c.teacherId && v.teacher !== c.teacherId) {   // swapping the teacher needs a reason (kept on the class)
+      reason = await askReason({ title: 'Why is the teacher changing?', intro: `${pname(c.teacherId)} → ${v.teacher ? pname(v.teacher) : 'no teacher'}. Kept in the class history.`, confirm: 'Save class' });
+      if (reason === null) return;
+    }
+    if (LIVE_BACKEND && c.live) { const r = await api('classes', { method: 'PATCH', body: { id: c.id, ...patch, reason } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } patch.teacherHistory = r.data.class.teacherHistory || c.teacherHistory; }
     Object.assign(c, patch);
   } else {
     const row = { id: uid('cl'), courseId: v.course, teacherId: v.teacher, days, term: S.term.name, startDate: v.startDate, endDate: v.endDate, capacity: +v.capacity, meetingUrl: v.meeting, feeOverride: v.fee === '' ? null : +v.fee, enrolOpen: v.open === 'open', status: v.status };
@@ -483,16 +593,15 @@ Forms.teacherForm = async (f, v) => {
   S.users.push({ id: t.id, role: 'teacher', name: t.name, email: t.email, subjects: t.subjects, levels: t.levels, qual: t.qual, bio: t.bio, publish: false, hourlyRate: t.hourlyRate || 0, notify: { email: true, messages: true, reminders: true, announcements: true }, created: todayISO(), live: true });
   save(); closeModal(); toast(`Teacher account created for ${t.name}.`); render({ keepScroll: true });
 };
-Actions.atDel = t => {
+Actions.atDel = async t => {
   const te = userById(t.dataset.id), classes = S.classes.filter(c => c.teacherId === te.id);
-  openModal({ title: 'Remove teacher', body: h`<p>Remove <strong>${te.name}</strong>'s account? They will no longer be able to sign in. ${classes.length ? `${plural(classes.length, 'class', 'classes')} assigned to them will be left without a teacher — reassign ${classes.length > 1 ? 'them' : 'it'} in Admin → Classes.` : ''} This can’t be undone.</p>`, foot: h`<button class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-danger" data-act="atDelGo" data-id="${te.id}">Remove teacher</button>` });
-};
-Actions.atDelGo = async t => {
-  const id = t.dataset.id;
-  if (LIVE_BACKEND) { const r = await api('teachers', { method: 'DELETE', body: { id } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not remove — please try again.'); return; } }
-  S.classes.filter(c => c.teacherId === id).forEach(c => c.teacherId = '');
+  const reason = await askReason({ title: `Remove ${te.name}?`, intro: `They will no longer be able to sign in. ${classes.length ? `${plural(classes.length, 'class', 'classes')} assigned to them will be left without a teacher — reassign ${classes.length > 1 ? 'them' : 'it'} in Admin → Classes.` : ''} This can’t be undone.`, confirm: 'Remove teacher', danger: true });
+  if (reason === null) return;
+  const id = te.id;
+  if (LIVE_BACKEND) { const r = await api('teachers', { method: 'DELETE', body: { id, reason } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not remove — please try again.'); return; } }
+  S.classes.filter(c => c.teacherId === id).forEach(c => { c.teacherHistory = [...(c.teacherHistory || []), { at: Date.now(), from: id, to: '', reason: 'Teacher account removed: ' + reason }]; c.teacherId = ''; });
   S.users = S.users.filter(x => x.id !== id);
-  save(); closeModal(); toast('Teacher removed.'); render({ keepScroll: true });
+  save(); toast('Teacher removed.'); render({ keepScroll: true });
 };
 Actions.atView = t => {
   const te = userById(t.dataset.id); if (!te) return; const classes = S.classes.filter(c => c.teacherId === te.id);
@@ -532,37 +641,59 @@ R('/admin/families/parent/:id', (p, q, u) => {
   const ks = childrenOf(x.id), inv = S.invoices.filter(i => i.parentId === x.id);
   return adminPage(x.name, 'users', 'Parent account', h`${FAM_BACK}
   <section class="panel" style="margin-bottom:18px"><h2>Account</h2><dl class="kv"><dt>Email</dt><dd>${x.email}</dd><dt>Phone</dt><dd>${x.phone || '–'}</dd><dt>Verified</dt><dd>${x.verified ? 'Yes' : x.invitedAt ? 'Not yet — set-up email sent' : 'No'}</dd><dt>Invoices</dt><dd>${inv.length} (${inv.filter(i => i.status === 'Due').length} due)</dd></dl>${x.live ? h`<div class="row" style="gap:8px">${!x.verified ? h`<button class="btn btn-outline btn-sm" data-act="resendInvite" data-id="${x.id}">Send set-up email again</button>` : ''}<button class="btn btn-outline btn-sm" data-act="arpOpen" data-role="parent" data-id="${x.id}">Reset password</button><button class="btn btn-danger btn-sm" data-act="famDel" data-kind="parent" data-id="${x.id}">Delete account</button></div>` : ''}</section>
+  ${discountsPanel(x)}
   <section class="panel"><h2>Children (${ks.length})</h2>${tableHTML(['Child', 'Stage', 'System', 'Courses', ''], ks.map(k => h`<tr>${td('Child', h`<a href="#/admin/families/child/${k.id}"><strong>${k.first} ${k.last}</strong></a>`)}${td('Stage', k.stage)}${td('System', SYS[k.sys].short)}${td('Courses', courseCount(k))}${td('', h`<div class="row" style="gap:6px;justify-content:flex-end"><a class="btn btn-outline btn-sm" href="#/admin/families/child/${k.id}">View</a>${k.live ? h`<button class="btn btn-danger btn-sm" data-act="famDel" data-kind="child" data-id="${k.id}">Remove</button>` : ''}</div>`, 'act')}</tr>`), { plain: true, empty: 'No children added yet.' })}</section>`);
 }, AR);
 R('/admin/families/child/:id', (p, q, u) => {
   const k = childById(p.id); if (!k) return { redirect: '/admin/families?tab=children' };
-  const en = S.enrolments.filter(e => e.childId === k.id && classById(e.classId)).sort((a, b) => (b.created || '').localeCompare(a.created || '')), o2 = (S.o2o || []).filter(r => r.childId === k.id && r.status !== 'Withdrawn');
+  const en = S.enrolments.filter(e => e.childId === k.id && classById(e.classId)).sort((a, b) => (b.created || '').localeCompare(a.created || '')), cur = en.filter(e => !ENDED_ST.includes(e.status)), hist = en.filter(e => ENDED_ST.includes(e.status)), o2 = (S.o2o || []).filter(r => r.childId === k.id && r.status !== 'Withdrawn');
   return adminPage(`${k.first} ${k.last}`, 'users', `${k.stage} · ${SYS[k.sys].short}`, h`${FAM_BACK}
   ${k.live ? h`<div class="row" style="justify-content:flex-end;margin-bottom:12px"><button class="btn btn-danger btn-sm" data-act="famDel" data-kind="child" data-id="${k.id}">Remove child</button></div>` : ''}
   <section class="panel" style="margin-bottom:18px"><h2>Details</h2><dl class="kv"><dt>Parent</dt><dd><a href="#/admin/families/parent/${k.parentId}">${pname(k.parentId)}</a></dd><dt>Education system</dt><dd>${SYS[k.sys].short}</dd><dt>School year</dt><dd>${k.stage} (${levelName(levelOfStage(k.sys, k.stage))})</dd>${k.dob ? h`<dt>Date of birth</dt><dd>${fmtDate(k.dob, 'dmy')}</dd>` : ''}${k.school ? h`<dt>School</dt><dd>${k.school}</dd>` : ''}${k.notes ? h`<dt>Notes</dt><dd>${k.notes}</dd>` : ''}<dt>Active courses</dt><dd>${courseCount(k)}</dd></dl></section>
-  <section class="panel" style="margin-bottom:18px"><h2>Courses (${en.length})</h2>${tableHTML(['Course', 'Class time', 'Billing', 'Fee', 'Status', 'Requested', ''], en.map(e => { const cl = classById(e.classId), co = clsCourse(cl), canRemove = ['Active', 'Awaiting Payment', 'Pending Confirmation', 'Waitlisted'].includes(e.status) && canAdmin('enrolments'); return h`<tr>${td('Course', h`<strong>${co.title}</strong>`)}${td('Class time', schedText(cl).short)}${td('Billing', e.billingPeriod === 'term' ? 'Termly' : e.billingPeriod === 'custom' ? 'Custom' : 'Monthly')}${td('Fee', money(classFee(cl)) + ' / lesson')}${td('Status', statusChip(e.status))}${td('Requested', fmtDate(e.created, 'dm'))}${td('', canRemove ? h`<button class="btn btn-danger btn-sm" data-act="childUnenrol" data-id="${e.id}">Remove from course</button>` : '', 'act')}</tr>`; }), { plain: true, empty: 'Not enrolled on any course yet.' })}</section>
+  ${k.removalRequest ? h`<div class="alert alert-warn" style="margin-bottom:14px">${ic('alert-triangle')}<span><strong>${pname(k.parentId)} has asked to remove ${k.first}</strong>${k.removalRequest.reason ? ` — “${k.removalRequest.reason}”` : ''}. <button class="link-btn" data-act="kidRemovalReq" data-id="${k.id}" data-a="approveChildRemoval">Approve</button> · <button class="link-btn" data-act="kidRemovalReq" data-id="${k.id}" data-a="dismissChildRemoval">Decline</button></span></div>` : ''}
+  <section class="panel" style="margin-bottom:18px"><h2>Current courses (${cur.length})</h2>${tableHTML(['Course', 'Class time', 'Billing', 'Fee', 'Status', 'Since', ''], cur.map(e => { const cl = classById(e.classId), co = clsCourse(cl), canRemove = canAdmin('enrolments'); return h`<tr>${td('Course', h`<strong>${co.title}</strong>${enrolNote(e)}`)}${td('Class time', schedText(cl).short)}${td('Billing', billingChoice(e, cl).label)}${td('Fee', money(classFee(cl)) + ' / lesson')}${td('Status', statusChip(e.status))}${td('Since', fmtDate(e.activeFrom || e.created, 'dmy'))}${td('', h`<div class="row" style="gap:6px;justify-content:flex-end"><button class="btn btn-ghost btn-sm" data-act="aeDetails" data-id="${e.id}">Details</button>${canRemove ? h`<button class="btn btn-danger btn-sm" data-act="childUnenrol" data-id="${e.id}">Remove from course</button>` : ''}</div>`, 'act')}</tr>`; }), { plain: true, empty: 'Not on any course at the moment.' })}</section>
+  <section class="panel" style="margin-bottom:18px"><h2>Course history (${hist.length})</h2><p class="small muted">Courses ${k.first} used to take, or asked for and didn't start, with the reason each ended.</p>${tableHTML(['Course', 'Class time', 'Teacher', 'Started', 'Ended', 'Outcome', ''], hist.map(e => { const cl = classById(e.classId), co = clsCourse(cl); return h`<tr>${td('Course', h`<strong>${co.title}</strong>${e.freeOnly ? h`<div class="small muted">Free lesson only</div>` : ''}`)}${td('Class time', schedText(cl).short)}${td('Teacher', teacherName(cl))}${td('Started', e.activeFrom ? fmtDate(e.activeFrom, 'dmy') : '—')}${td('Ended', e.endedOn ? fmtDate(e.endedOn, 'dmy') : '—')}${td('Outcome', h`${statusChip(e.status)}${e.endReason ? h`<div class="small muted" style="margin-top:4px">${e.endReason}</div>` : ''}`)}${td('', h`<button class="btn btn-ghost btn-sm" data-act="aeDetails" data-id="${e.id}">History</button>`, 'act')}</tr>`; }), { plain: true, empty: 'No past courses.' })}</section>
   ${o2.length ? h`<section class="panel"><h2>One-to-one requests</h2><div class="list">${o2.map(r => h`<div class="li"><div class="grow"><div class="t">${subj(r.subject).name}</div><div class="s">${o2oSummary(r.slots)}${r.note ? ' · ' + r.note : ''}</div></div>${chip(r.status, r.status === 'Arranged' ? 'chip-green' : 'chip-yellow')}</div>`)}</div></section>` : ''}`);
 }, AR);
 /* Deleting a parent removes their account, children, class places, one-to-one requests,
    messages and unpaid invoices (paid invoices are kept as records). Removing a child
    removes that child, their class places and one-to-one requests. */
-Actions.famDel = t => {
+Actions.famDel = async t => {
   const kind = t.dataset.kind, id = t.dataset.id, x = kind === 'parent' ? userById(id) : childById(id); if (!x) return;
   const name = kind === 'parent' ? x.name : `${x.first} ${x.last}`, kids = kind === 'parent' ? childrenOf(id) : [];
-  openModal({ title: kind === 'parent' ? 'Delete parent account' : 'Remove child', body: kind === 'parent'
-    ? h`<p>Permanently delete <strong>${name}</strong>'s account? This also removes ${kids.length ? plural(kids.length, 'child', 'children') + ' (' + kids.map(k => k.first).join(', ') + '), their class places' : 'their'} and one-to-one requests, their messages and any unpaid invoices. Paid invoices are kept as records. This can't be undone.</p>`
-    : h`<p>Remove <strong>${name}</strong> from ${pname(x.parentId)}'s account? Their class places and one-to-one requests are removed too. This can't be undone.</p>`,
-    foot: h`<button class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-danger" data-act="famDelGo" data-kind="${kind}" data-id="${id}">${kind === 'parent' ? 'Delete account' : 'Remove child'}</button>` });
-};
-Actions.famDelGo = async t => {
-  const kind = t.dataset.kind, id = t.dataset.id;
-  if (LIVE_BACKEND) { const r = await api('admin-accounts', { method: 'DELETE', body: { kind, id } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not delete — please try again.'); return; } }
+  const reason = await askReason({ title: kind === 'parent' ? `Delete ${name}'s account?` : `Remove ${name}?`, intro: kind === 'parent'
+    ? `This also removes ${kids.length ? plural(kids.length, 'child', 'children') + ' (' + kids.map(k => k.first).join(', ') + '), their class places' : 'their'} and one-to-one requests, their messages and any unpaid invoices. Paid invoices are kept as records. This can't be undone.`
+    : `Remove ${name} from ${pname(x.parentId)}'s account? Their class places and one-to-one requests are removed too. This can't be undone.`, confirm: kind === 'parent' ? 'Delete account' : 'Remove child', danger: true });
+  if (reason === null) return;
+  if (LIVE_BACKEND) { const r = await api('admin-accounts', { method: 'DELETE', body: { kind, id, reason } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not delete — please try again.'); return; } }
   const kidIds = new Set(kind === 'parent' ? childrenOf(id).map(k => k.id) : [id]);
   S.enrolments = S.enrolments.filter(e => !kidIds.has(e.childId)); S.o2o = (S.o2o || []).filter(r => !kidIds.has(r.childId)); S.children = S.children.filter(k => !kidIds.has(k.id));
   if (kind === 'parent') { S.users = S.users.filter(u => u.id !== id); S.threads = S.threads.filter(th => th.parentId !== id); S.invoices = S.invoices.filter(i => i.parentId !== id || i.status === 'Paid'); }
-  save(); closeModal(); toast(kind === 'parent' ? 'Parent account deleted.' : 'Child removed.');
+  save(); toast(kind === 'parent' ? 'Parent account deleted.' : 'Child removed.');
   const back = kind === 'parent' ? '/admin/families' : location.hash.includes('/child/') ? '/admin/families?tab=children' : null;
   if (back) go(back, true); else render({ keepScroll: true });
+};
+/* One-off discounts admin adds to a family: each comes off their next invoice once. */
+function discountsPanel(x) {
+  if (!x.live || !LIVE_BACKEND) return '';
+  const ds = x.discounts || [], open = ds.filter(d => !d.usedOn), used = ds.filter(d => d.usedOn);
+  return h`<section class="panel" style="margin-bottom:18px"><h2><span class="l">${ic('sparkles')}Discounts</span></h2><p class="small muted">Each discount comes off ${x.name.split(' ')[0]}'s next invoice once. Change the percentages in Settings → Discounts.</p>
+    ${open.length ? h`<div class="list">${open.map(d => h`<div class="li"><div class="grow"><div class="t">${discountLabel(d.type)} · ${discountPct(d.type)}% off</div><div class="s">Added ${fmtDate(new Date(d.addedAt).toISOString().slice(0, 10), 'dmy')}${d.by ? ' by ' + d.by : ''}${d.note ? ' · ' + d.note : ''} · waiting for the next invoice</div></div><button class="btn btn-ghost btn-sm" data-act="discRemove" data-p="${x.id}" data-id="${d.id}">Remove</button></div>`)}</div>` : h`<p class="muted small">No discounts waiting.</p>`}
+    <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn btn-outline btn-sm" data-act="discAdd" data-p="${x.id}" data-t="referral">${ic('plus')}${discountLabel('referral')} (${discountPct('referral')}%)</button><button class="btn btn-outline btn-sm" data-act="discAdd" data-p="${x.id}" data-t="group">${ic('plus')}${discountLabel('group')} (${discountPct('group')}%)</button></div>
+    ${used.length ? h`<p class="small muted" style="margin-top:10px">Used: ${used.map(d => `${discountLabel(d.type)} on ${d.usedOn}`).join(', ')}</p>` : ''}</section>`;
+}
+Actions.discAdd = async t => {
+  const x = userById(t.dataset.p), type = t.dataset.t;
+  const note = await askReason({ title: `Add ${discountLabel(type)} discount`, intro: `${discountPct(type)}% comes off ${x.name}'s next invoice, once.${type === 'group' && SITE.groupDiscountInfo ? ' ' + SITE.groupDiscountInfo : ''}`, label: 'Note (optional)', ph: type === 'referral' ? 'e.g. referred the Khan family' : 'e.g. group with the Ali, Patel… families', optional: true, confirm: 'Add discount' });
+  if (note === null) return;
+  const r = await api('admin-accounts', { method: 'POST', body: { action: 'addDiscount', parentId: x.id, type, note } });
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not add — please try again.'); return; }
+  x.discounts = r.data.discounts; save(); toast('Discount added. It comes off their next invoice.'); render({ keepScroll: true });
+};
+Actions.discRemove = async t => {
+  const x = userById(t.dataset.p), r = await api('admin-accounts', { method: 'POST', body: { action: 'removeDiscount', parentId: x.id, id: t.dataset.id } });
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not remove — please try again.'); return; }
+  x.discounts = r.data.discounts; save(); toast('Discount removed.'); render({ keepScroll: true });
 };
 Actions.famRefresh = async () => { toast('Checking for new families…'); await mirrorDirectory(me()); render({ keepScroll: true }); toast('Up to date.'); };
 Changes.afSearch = el => { UI.afq = el.value; render({ keepScroll: true }); };
@@ -575,7 +706,7 @@ function npChildRow(i) {
   return h`<fieldset class="np-kid" style="border:1px solid var(--line);border-radius:10px;padding:12px;margin:0 0 10px"><legend class="small strong" style="padding:0 6px">Child ${i + 1}</legend><div class="form-grid">${fld({ name: 'k_first_' + i, label: 'First name' })}${fld({ name: 'k_last_' + i, label: 'Surname' })}<div class="field full"><label for="f_k_stage_${i}">School year</label><select class="sel" id="f_k_stage_${i}" name="k_stage_${i}"><option value="">Choose…</option>${stages}</select><div class="err" id="err_k_stage_${i}" aria-live="polite" hidden></div></div></div></fieldset>`;
 }
 Actions.newParent = () => {
-  if (!EMAIL_CONFIGURED) { toast('Connect email sending first (Setup & Integrations) so the family gets their set-up link.'); return; }
+  if (!EMAIL_CONFIGURED) { toast('Connect email sending first (Settings → System) so the family gets their set-up link.'); return; }
   openModal({ title: 'Create parent account', body: h`<form data-form="newParent" novalidate><p class="muted">Enter the family's details. We'll email the parent a link: they press it, choose a password, and they're signed in. Nothing else to fill in.</p><div class="form-grid">${fld({ name: 'name', label: 'Parent full name', req: 1, full: 1 })}${fld({ name: 'email', label: 'Email address', type: 'email', req: 1, full: 1 })}${fld({ name: 'phone', label: 'Phone number', auto: 'tel' })}${fld({ name: 'whatsapp', label: 'WhatsApp number', hint: 'Only if different.' })}</div>
     <h3 style="font-size:1rem;margin:18px 0 8px">Children <span class="small muted" style="font-weight:400">(optional — the parent can add them later)</span></h3><div id="npKids">${npChildRow(0)}</div><button type="button" class="btn btn-ghost btn-sm" data-act="npAddKid">${ic('plus')}Add another child</button>
     <div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-pink" type="submit">${ic('send')}Create and send email</button></div></form>` });
@@ -742,43 +873,179 @@ Changes.enqStatus = async el => {
   q.status = el.value; save(); toast('Status updated.');
 };
 
-/* ---- reports ---- */
-function reportsMoney() {
-  const months = Array.from({ length: 6 }, (_, n) => { const d = new Date(todayISO() + 'T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() - n, 1); return d.toISOString().slice(0, 7); });
-  const inv = S.invoices.filter(i => i.status !== 'Cancelled'), refunds = i => (i.refunds || []).reduce((a, r) => a + r.amount, 0);
-  const rows = months.map(m => ({ m, invoiced: inv.filter(i => (i.issued || '').startsWith(m)).reduce((a, i) => a + invoiceTotals(i).total, 0), paid: inv.filter(i => (i.paidOn || '').startsWith(m)).reduce((a, i) => a + invoiceTotals(i).total, 0), refunded: inv.reduce((a, i) => a + (i.refunds || []).filter(r => r.date.startsWith(m)).reduce((x, r) => x + r.amount, 0), 0) }));
+/* ---- reports ----
+   Everything in one place: an overview with charts and key numbers, then enrolments,
+   families, money, classes & teachers, and the activity log. One row of filters (time
+   range, education system, subject) applies to every tab. Children and parents are
+   clickable everywhere and open a summary. Charts are plain SVG with hover tooltips,
+   and every chart has the table it came from beside or below it. */
+const REP_C = ['#0672AB', '#D1174D'];   // brand blue, brand pink — checked for colour-blind separation
+const monthKey = iso => (iso || '').slice(0, 7);
+function repMonths(n) { return Array.from({ length: n }, (_, i) => { const d = new Date(todayISO() + 'T12:00:00Z'); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() - (n - 1 - i)); return d.toISOString().slice(0, 7); }); }
+const mLabel = m => new Date(m + '-01T12:00:00Z').toLocaleDateString('en-GB', { month: 'short', year: '2-digit' });
+const startedOn = e => e.activeFrom || (['Active', 'Completed', 'Withdrawn', 'Awaiting Payment'].includes(e.status) ? e.created : '');
+const everStarted = e => ['Active', 'Completed', 'Withdrawn'].includes(e.status) || !!e.activeFrom;
+function repFilter(q) {
+  const F = { range: [3, 6, 12].includes(+q.range) ? +q.range : 6, sys: q.system || '', subject: q.subject || '', level: q.level || '' };
+  F.months = repMonths(F.range); F.from = F.months[0] + '-01';
+  F.matchClass = cl => { const co = clsCourse(cl); return (!F.sys || co.sys === F.sys) && (!F.subject || co.subject === F.subject) && (!F.level || co.level === F.level); };
+  F.enrolments = S.enrolments.filter(e => childById(e.childId) && classById(e.classId) && F.matchClass(classById(e.classId)));
+  return F;
+}
+/* ---- small SVG charts ---- */
+function barChart({ labels, series, fmt = v => String(v), height = 220, title, empty = 'Nothing in this period yet.' }) {
+  if (!series.some(s => s.values.some(v => v > 0))) return h`<figure class="chart-fig">${title ? h`<figcaption>${title}</figcaption>` : ''}<p class="muted small" style="padding:30px 0;text-align:center">${empty}</p></figure>`;
+  const W = 520, H = height, pl = 44, pr = 8, pt = 10, pb = 26, max = Math.max(1, ...series.flatMap(s => s.values));
+  const nice = (() => { const p = Math.pow(10, Math.floor(Math.log10(max))); return [1, 2, 2.5, 5, 10].map(m => m * p).find(x => x >= max) || max; })();
+  const ih = H - pt - pb, iw = W - pl - pr, gw = iw / labels.length, n = series.length, bw = Math.min(28, (gw - 10) / n - 2);
+  const y = v => pt + ih - (v / nice) * ih, ticks = [0, 0.25, 0.5, 0.75, 1].map(f => f * nice);
+  const bar = (x, v, c, tip) => { const top = y(v), hgt = pt + ih - top; if (hgt <= 0) return ''; const r = Math.min(4, hgt, bw / 2); return `<path d="M${x},${pt + ih} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${pt + ih} Z" fill="${c}" data-tip="${esc(tip)}"></path>`; };
+  const marks = labels.map((l, i) => series.map((s, j) => bar(pl + i * gw + (gw - (n * bw + (n - 1) * 2)) / 2 + j * (bw + 2), s.values[i], s.color, `${l} · ${s.name}: ${fmt(s.values[i])}`)).join('')).join('');
+  const svg = `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="${esc(title || '')}">${ticks.map(t => `<line x1="${pl}" x2="${W - pr}" y1="${y(t)}" y2="${y(t)}" class="grid"/><text x="${pl - 6}" y="${y(t) + 4}" text-anchor="end" class="tick">${esc(fmt(t))}</text>`).join('')}${marks}<line x1="${pl}" x2="${W - pr}" y1="${pt + ih}" y2="${pt + ih}" class="axis"/>${labels.map((l, i) => `<text x="${pl + i * gw + gw / 2}" y="${H - 8}" text-anchor="middle" class="tick">${esc(l)}</text>`).join('')}</svg>`;
+  return h`<figure class="chart-fig">${title ? h`<figcaption>${title}</figcaption>` : ''}${series.length > 1 ? h`<div class="legend">${series.map(s => h`<span><i style="background:${s.color}"></i>${s.name}</span>`)}</div>` : ''}${raw(svg)}</figure>`;
+}
+function hBars({ rows, fmt = v => String(v), title, color = REP_C[0], empty = 'Nothing to show yet.' }) {
+  const max = Math.max(1, ...rows.map(r => r.value));
+  return h`<figure class="chart-fig">${title ? h`<figcaption>${title}</figcaption>` : ''}${rows.length ? h`<div class="hbars">${rows.map(r => h`<div class="hb" data-tip="${r.label}: ${fmt(r.value)}${r.sub ? ' · ' + r.sub : ''}"><span class="hb-l">${r.label}</span><span class="hb-t"><span class="hb-f" style="width:${Math.max(r.value ? 2 : 0, r.value / max * 100)}%;background:${r.color || color}"></span></span><span class="hb-v">${fmt(r.value)}</span></div>`)}</div>` : h`<p class="muted small">${empty}</p>`}</figure>`;
+}
+const kpi = (icon, c, label, val, sub) => h`<div class="sum"><span class="ico c-${c}">${ic(icon)}</span><div><div class="lab">${label}</div><div class="val">${val}</div>${sub ? h`<div class="sm">${sub}</div>` : ''}</div></div>`;
+const repPct = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
+const childLink = k => h`<button class="link-btn" data-act="repChild" data-id="${k.id}">${k.first} ${k.last}</button>`;
+const parentLink = id => userById(id) ? h`<button class="link-btn" data-act="repParent" data-id="${id}">${pname(id)}</button>` : pname(id);
+
+function repOverview(F) {
+  const E = F.enrolments, inMonths = iso => iso && iso >= F.from;
+  const activeNow = E.filter(e => e.status === 'Active'), students = new Set(activeNow.map(e => e.childId)), families = new Set([...students].map(id => childById(id).parentId));
+  const started = E.filter(e => inMonths(startedOn(e))), left = E.filter(e => ['Withdrawn', 'Completed'].includes(e.status) && inMonths(e.endedOn));
+  const requests = E.filter(e => inMonths(e.created)), converted = requests.filter(everStarted);
+  const freeOnly = E.filter(e => e.freeOnly && everStarted(e)), freeCont = freeOnly.filter(f => S.enrolments.some(x => x.childId === f.childId && x.id !== f.id && !x.freeOnly && (x.created || '') >= (f.created || '') && everStarted(x)));
+  const inv = S.invoices.filter(i => i.status !== 'Cancelled'), paidIn = inv.filter(i => inMonths(i.paidOn)), revenue = paidIn.reduce((a, i) => a + invoiceTotals(i).total, 0) - inv.reduce((a, i) => a + (i.refunds || []).filter(r => inMonths(r.date)).reduce((x, r) => x + r.amount, 0), 0);
+  const running = S.classes.filter(c => c.status === 'Running' && F.matchClass(c) && !isO2OClass(c)), fill = running.length ? Math.round(running.reduce((a, c) => a + Math.min(1, activeCount(c) / (c.capacity || 1)), 0) / running.length * 100) : 0;
+  const perMonth = F.months.map(m => ({ m, s: E.filter(e => monthKey(startedOn(e)) === m).length, l: E.filter(e => ['Withdrawn', 'Completed'].includes(e.status) && monthKey(e.endedOn) === m).length, paid: inv.filter(i => monthKey(i.paidOn) === m).reduce((a, i) => a + invoiceTotals(i).total, 0) }));
+  const bySubject = Object.entries(activeNow.reduce((a, e) => { const s = subj(clsCourse(classById(e.classId)).subject).name; a[s] = (a[s] || 0) + 1; return a; }, {})).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value).slice(0, 10);
+  const byLevel = Object.entries(activeNow.reduce((a, e) => { const s = levelName(clsCourse(classById(e.classId)).level); a[s] = (a[s] || 0) + 1; return a; }, {})).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+  const reasons = Object.entries(E.filter(e => e.endReason && inMonths(e.endedOn)).reduce((a, e) => { a[e.endReason] = (a[e.endReason] || 0) + 1; return a; }, {})).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const billing = ['month', 'term', 'custom'].map(p => ({ label: { month: 'Monthly', term: 'Termly', custom: 'Custom / set lessons' }[p], value: activeNow.filter(e => (e.billingPeriod || 'month') === p && !e.freeOnly).length }));
+  return h`<div class="sumcards">${kpi('users', 'blue', 'Active students', students.size, `${plural(families.size, 'family', 'families')} · ${plural(activeNow.length, 'place')}`)}${kpi('user-plus', 'green', 'Started', started.length, `last ${F.range} months`)}${kpi('log-out', 'pink', 'Left / finished', left.length, `last ${F.range} months`)}${kpi('check-square', 'yellow', 'Requests that started', repPct(converted.length, requests.length), `${converted.length} of ${requests.length} requests`)}</div>
+  <div class="sumcards">${canAdmin('invoices') ? kpi('credit-card', 'green', 'Received', money(revenue), `last ${F.range} months, after refunds`) : ''}${canAdmin('invoices') ? kpi('alert-triangle', 'pink', 'Outstanding', money(inv.filter(i => i.status === 'Due').reduce((a, i) => a + invoiceTotals(i).total, 0)), plural(inv.filter(isOverdue).length, 'overdue invoice')) : ''}${kpi('bar-chart', 'blue', 'Average class fill', fill + '%', plural(running.length, 'group class', 'group classes'))}${kpi('sparkles', 'purple', 'Free lesson → stayed', repPct(freeCont.length, freeOnly.length), `${freeCont.length} of ${plural(freeOnly.length, 'free-lesson booking')} booked more`)}</div>
+  <div class="rep-grid">
+    <section class="panel">${barChart({ title: 'Students starting and leaving, per month', labels: F.months.map(mLabel), series: [{ name: 'Started', color: REP_C[0], values: perMonth.map(x => x.s) }, { name: 'Left or finished', color: REP_C[1], values: perMonth.map(x => x.l) }] })}</section>
+    ${canAdmin('invoices') ? h`<section class="panel">${barChart({ title: 'Money received per month', labels: F.months.map(mLabel), series: [{ name: 'Paid', color: REP_C[0], values: perMonth.map(x => Math.round(x.paid)) }], fmt: v => money(v) })}</section>` : ''}
+    <section class="panel">${hBars({ title: 'Active places by subject', rows: bySubject })}</section>
+    <section class="panel">${hBars({ title: 'Active places by level', rows: byLevel })}</section>
+    <section class="panel">${hBars({ title: 'How families pay (active places)', rows: billing })}</section>
+    <section class="panel"><figure class="chart-fig"><figcaption>Why places ended (last ${F.range} months)</figcaption>${reasons.length ? h`<div class="list">${reasons.map(([r, n]) => h`<div class="li"><div class="grow small">${r}</div><strong>${n}</strong></div>`)}</div>` : h`<p class="muted small">No reasons recorded yet. Reasons are kept from now on whenever a place ends.</p>`}</figure></section>
+  </div>`;
+}
+function repEnrolments(F, q) {
+  const st = q.status || '', term = (UI.repq || '').toLowerCase();
+  const rows = F.enrolments.filter(e => (!st || e.status === st)).map(e => ({ e, k: childById(e.childId), cl: classById(e.classId) })).filter(x => !term || (x.k.first + ' ' + x.k.last + ' ' + pname(x.k.parentId) + ' ' + clsCourse(x.cl).title).toLowerCase().includes(term)).sort((a, b) => (b.e.created || '').localeCompare(a.e.created || ''));
+  UI.reportCsv = [['Child', 'Stage', 'Parent', 'Parent email', 'Course', 'Subject', 'Level', 'Class time', 'Teacher', 'Status', 'Billing', 'Fee per lesson', 'Requested', 'Started', 'Ended', 'Reason', 'Free first lesson'], ...rows.map(({ e, k, cl }) => { const co = clsCourse(cl), p = userById(k.parentId) || {}; return [k.first + ' ' + k.last, k.stage, pname(k.parentId), p.email || '', co.title, subj(co.subject).name, levelName(co.level), schedText(cl).short, teacherName(cl), e.status, billingChoice(e, cl).label, classFee(cl), e.created || '', startedOn(e) || '', e.endedOn || '', e.endReason || '', e.freeLessonApplied ? 'Yes' : 'No']; })];
+  const counts = ['Pending Confirmation', 'Waitlisted', 'Awaiting Payment', 'Active', 'Completed', 'Withdrawn', 'Declined'].map(s => [s, F.enrolments.filter(e => e.status === s).length]);
+  return h`<div class="toolbar"><div class="pills" role="group" aria-label="Filter by status"><button class="pill" data-act="repStatus" data-s="" aria-pressed="${!st}">All (${F.enrolments.length})</button>${counts.map(([s, n]) => h`<button class="pill" data-act="repStatus" data-s="${s}" aria-pressed="${st === s}">${s} (${n})</button>`)}</div><div class="grow"></div>${searchBox('repq', UI.repq, 'repSearch', 'Search child, parent or course')}<button class="btn btn-outline btn-sm" data-act="copyCsv">${ic('copy')}Copy as CSV</button></div>
+  <p class="muted small">${plural(rows.length, 'place')}. Click a child or parent for their summary, or a row's Details for its history. Copy as CSV includes every column (paste into Excel or Google Sheets).</p>
+  ${tableHTML(['Child', 'Parent', 'Course', 'Teacher', 'Billing', 'Status', 'Started', 'Ended', ''], rows.slice(0, 200).map(({ e, k, cl }) => h`<tr>${td('Child', h`${childLink(k)}<br><span class="small muted">${k.stage}</span>`)}${td('Parent', parentLink(k.parentId))}${td('Course', h`${clsCourse(cl).title}<br><span class="small muted">${schedText(cl).short}</span>`)}${td('Teacher', teacherName(cl))}${td('Billing', billingChoice(e, cl).label)}${td('Status', h`${statusChip(e.status)}${e.endReason ? h`<div class="small muted">${e.endReason}</div>` : ''}`)}${td('Started', startedOn(e) ? fmtDate(startedOn(e), 'dmy') : '—')}${td('Ended', e.endedOn ? fmtDate(e.endedOn, 'dmy') : '—')}${td('', h`<button class="btn btn-ghost btn-sm" data-act="aeDetails" data-id="${e.id}">Details</button>`, 'act')}</tr>`), { plain: true, empty: 'No places match.' })}${rows.length > 200 ? h`<p class="form-note">Showing the newest 200 — Copy as CSV has all ${rows.length}.</p>` : ''}`;
+}
+function parentMoney(id) { const inv = S.invoices.filter(i => i.parentId === id && i.status !== 'Cancelled'); return { invoiced: inv.reduce((a, i) => a + invoiceTotals(i).total, 0), paid: inv.filter(i => ['Paid', 'Part refunded', 'Refunded'].includes(i.status)).reduce((a, i) => a + invoiceTotals(i).total - (i.refunds || []).reduce((x, r) => x + r.amount, 0), 0), due: inv.filter(i => i.status === 'Due').reduce((a, i) => a + invoiceTotals(i).total, 0), over: inv.filter(isOverdue).length }; }
+function repFamilies(F, q) {
+  const who = q.who === 'children' ? 'children' : 'parents', term = (UI.repq || '').toLowerCase();
+  const head = h`<div class="toolbar"><div class="seg" role="group"><button data-act="repWho" data-w="parents" aria-pressed="${who === 'parents'}">Parents</button><button data-act="repWho" data-w="children" aria-pressed="${who === 'children'}">Children</button></div><div class="grow"></div>${searchBox('repq', UI.repq, 'repSearch', 'Search by name or email')}<button class="btn btn-outline btn-sm" data-act="copyCsv">${ic('copy')}Copy as CSV</button></div>`;
+  if (who === 'children') {
+    const kids = S.children.filter(k => !term || (k.first + ' ' + k.last).toLowerCase().includes(term)).map(k => { const en = S.enrolments.filter(e => e.childId === k.id && classById(e.classId)); return { k, cur: en.filter(e => ['Active', 'Awaiting Payment'].includes(e.status)), past: en.filter(e => ['Completed', 'Withdrawn'].includes(e.status)), first: en.map(startedOn).filter(Boolean).sort()[0] || '' }; }).sort((a, b) => b.cur.length - a.cur.length || a.k.first.localeCompare(b.k.first));
+    UI.reportCsv = [['Child', 'Stage', 'System', 'Parent', 'Current courses', 'Past courses', 'First started'], ...kids.map(x => [x.k.first + ' ' + x.k.last, x.k.stage, SYS[x.k.sys].short, pname(x.k.parentId), x.cur.map(e => clsCourse(classById(e.classId)).title).join('; '), x.past.map(e => clsCourse(classById(e.classId)).title).join('; '), x.first])];
+    return h`${head}${tableHTML(['Child', 'Stage', 'Parent', 'Current courses', 'Past courses', 'First started'], kids.slice(0, 200).map(x => h`<tr>${td('Child', childLink(x.k))}${td('Stage', `${x.k.stage} · ${SYS[x.k.sys].short}`)}${td('Parent', parentLink(x.k.parentId))}${td('Current courses', x.cur.length ? x.cur.map(e => clsCourse(classById(e.classId)).title).join(', ') : '—')}${td('Past courses', x.past.length)}${td('First started', x.first ? fmtDate(x.first, 'dmy') : '—')}</tr>`), { plain: true, empty: 'No children match.' })}`;
+  }
+  const ps = S.users.filter(x => x.role === 'parent' && (!term || (x.name + ' ' + x.email).toLowerCase().includes(term))).map(p => ({ p, kids: childrenOf(p.id), places: S.enrolments.filter(e => e.status === 'Active' && childrenOf(p.id).some(k => k.id === e.childId)).length, m: parentMoney(p.id) })).sort((a, b) => b.places - a.places || a.p.name.localeCompare(b.p.name));
+  UI.reportCsv = [['Parent', 'Email', 'Phone', 'Children', 'Active places', 'Invoiced', 'Paid', 'Outstanding', 'Overdue invoices', 'Joined', 'Discounts waiting'], ...ps.map(x => [x.p.name, x.p.email, x.p.phone || '', x.kids.map(k => k.first).join('; '), x.places, x.m.invoiced.toFixed(2), x.m.paid.toFixed(2), x.m.due.toFixed(2), x.m.over, x.p.created || '', (x.p.discounts || []).filter(d => !d.usedOn).map(d => discountLabel(d.type)).join('; ')])];
+  return h`${head}${tableHTML(['Parent', 'Children', 'Active places', ...(canAdmin('invoices') ? ['Paid', 'Outstanding'] : []), 'Joined'], ps.slice(0, 200).map(x => h`<tr>${td('Parent', h`${parentLink(x.p.id)}<br><span class="small muted">${x.p.email}</span>`)}${td('Children', x.kids.length ? raw(x.kids.map(k => String(childLink(k))).join(', ')) : '—')}${td('Active places', x.places)}${canAdmin('invoices') ? h`${td('Paid', money(x.m.paid))}${td('Outstanding', x.m.due ? h`<strong>${money(x.m.due)}</strong>${x.m.over ? h` ${chip('overdue', 'chip-pink')}` : ''}` : money(0))}` : ''}${td('Joined', x.p.created ? fmtDate(x.p.created, 'dmy') : '—')}</tr>`), { plain: true, empty: 'No parents match.' })}`;
+}
+function repMoney(F) {
+  const inv = S.invoices.filter(i => i.status !== 'Cancelled');
+  const rows = F.months.map(m => ({ m, invoiced: inv.filter(i => monthKey(i.issued) === m).reduce((a, i) => a + invoiceTotals(i).total, 0), paid: inv.filter(i => monthKey(i.paidOn) === m).reduce((a, i) => a + invoiceTotals(i).total, 0), refunded: inv.reduce((a, i) => a + (i.refunds || []).filter(r => monthKey(r.date) === m).reduce((x, r) => x + r.amount, 0), 0) }));
   const due = inv.filter(i => i.status === 'Due'), over = due.filter(isOverdue);
   const wp = periodMonth(todayISO(), SITE.wageMonthStart), wages = realTeachers().reduce((a, t) => a + teacherHours(t.id, wp, SITE.wagesFrom === 'attendance' && UI.attTaken && UI.attTaken.key === wp.start ? UI.attTaken.set : null).hours * (+t.hourlyRate || 0), 0);
-  return h`<div class="sumcards"><div class="sum"><span class="ico c-yellow">${ic('credit-card')}</span><div><div class="lab">Outstanding now</div><div class="val">${money(due.reduce((a, i) => a + invoiceTotals(i).total, 0))}</div><div class="sm">${plural(due.length, 'invoice')}</div></div></div><div class="sum"><span class="ico c-pink">${ic('alert-triangle')}</span><div><div class="lab">Overdue</div><div class="val">${money(over.reduce((a, i) => a + invoiceTotals(i).total, 0))}</div><div class="sm">${plural(over.length, 'invoice')}</div></div></div>${canAdmin('wages') ? h`<div class="sum"><span class="ico c-purple">${ic('graduation-cap')}</span><div><div class="lab">Teacher pay so far this pay month</div><div class="val">${money(wages)}</div><div class="sm">${periodLabel(wp, SITE.wageMonthStart)}</div></div></div>` : ''}</div>
-  ${tableHTML(['Month', 'Invoiced', 'Paid', 'Refunded', 'Net received'], rows.map(r => h`<tr>${td('Month', fmtDate(r.m + '-01', 'my'))}${td('Invoiced', money(r.invoiced))}${td('Paid', money(r.paid))}${td('Refunded', money(r.refunded))}${td('Net received', h`<strong>${money(r.paid - r.refunded)}</strong>`)}</tr>`), { plain: true })}
+  const byCourse = Object.entries(inv.filter(i => i.paidOn && i.paidOn >= F.from).flatMap(i => i.lines || []).filter(l => l.amount > 0).reduce((a, l) => { const k = (l.desc || '').split(' (')[0] || 'Other'; a[k] = (a[k] || 0) + Number(l.amount); return a; }, {})).map(([label, value]) => ({ label, value: Math.round(value) })).sort((a, b) => b.value - a.value).slice(0, 10);
+  const discounts = inv.filter(i => i.issued >= F.from).flatMap(i => i.lines || []).filter(l => l.amount < 0).reduce((a, l) => a - l.amount, 0);
+  UI.reportCsv = [['Month', 'Invoiced', 'Paid', 'Refunded', 'Net received'], ...rows.map(r => [r.m, r.invoiced.toFixed(2), r.paid.toFixed(2), r.refunded.toFixed(2), (r.paid - r.refunded).toFixed(2)])];
+  return h`<div class="sumcards">${kpi('credit-card', 'yellow', 'Outstanding now', money(due.reduce((a, i) => a + invoiceTotals(i).total, 0)), plural(due.length, 'invoice'))}${kpi('alert-triangle', 'pink', 'Overdue', money(over.reduce((a, i) => a + invoiceTotals(i).total, 0)), plural(over.length, 'invoice'))}${kpi('graduation-cap', 'blue', 'Teacher pay this month', money(wages), periodLabel(wp, SITE.wageMonthStart))}${kpi('sparkles', 'green', 'Discounts given', money(discounts), `last ${F.range} months`)}</div>
+  <div class="rep-grid"><section class="panel">${barChart({ title: 'Invoiced and paid per month', labels: rows.map(r => mLabel(r.m)), series: [{ name: 'Invoiced', color: REP_C[0], values: rows.map(r => Math.round(r.invoiced)) }, { name: 'Paid', color: REP_C[1], values: rows.map(r => Math.round(r.paid)) }], fmt: v => money(v) })}</section>
+  <section class="panel">${hBars({ title: `Paid by course (last ${F.range} months)`, rows: byCourse, fmt: v => money(v) })}</section></div>
+  <div class="row" style="justify-content:flex-end;margin:10px 0"><button class="btn btn-outline btn-sm" data-act="copyCsv">${ic('copy')}Copy table as CSV</button></div>
+  ${tableHTML(['Month', 'Invoiced', 'Paid', 'Refunded', 'Net received'], rows.slice().reverse().map(r => h`<tr>${td('Month', fmtDate(r.m + '-01', 'my'))}${td('Invoiced', money(r.invoiced))}${td('Paid', money(r.paid))}${td('Refunded', money(r.refunded))}${td('Net received', h`<strong>${money(r.paid - r.refunded)}</strong>`)}</tr>`), { plain: true })}
   <p class="form-note">"Paid" counts invoices by the date they were paid. Cancelled invoices aren't included.</p>`;
 }
-function reportsClasses() {
-  const rows = S.classes.filter(c => c.status === 'Running').map(c => ({ c, act: activeCount(c), pend: S.enrolments.filter(e => e.classId === c.id && ['Pending Confirmation', 'Awaiting Payment'].includes(e.status)).length, wl: S.enrolments.filter(e => e.classId === c.id && e.status === 'Waitlisted').length })).sort((a, b) => b.act - a.act);
-  return tableHTML(['Class', 'Teacher', 'Active', 'Pending', 'Waitlist', 'Capacity', 'Fill'], rows.map(x => h`<tr>${td('Class', h`<strong>${clsCourse(x.c).title}</strong><br><span class="small muted">${schedText(x.c).short}</span>`)}${td('Teacher', teacherName(x.c))}${td('Active', x.act)}${td('Pending', x.pend)}${td('Waitlist', x.wl)}${td('Capacity', x.c.capacity)}${td('Fill', h`<strong>${Math.round(x.act * 100 / Math.max(1, x.c.capacity))}%</strong>`)}</tr>`), { plain: true, empty: 'No running classes.' });
+function repClasses(F) {
+  const classes = S.classes.filter(c => c.status === 'Running' && F.matchClass(c)).map(c => ({ c, act: activeCount(c), pend: S.enrolments.filter(e => e.classId === c.id && ['Pending Confirmation', 'Awaiting Payment'].includes(e.status)).length, wl: S.enrolments.filter(e => e.classId === c.id && e.status === 'Waitlisted').length, past: pastStudentsOf([c.id]).length })).sort((a, b) => b.act / (b.c.capacity || 1) - a.act / (a.c.capacity || 1));
+  const wp = periodMonth(todayISO(), SITE.wageMonthStart);
+  const teachers = realTeachers().map(t => { const mine = S.classes.filter(c => c.teacherId === t.id), ids = mine.map(c => c.id); return { t, classes: mine.filter(c => c.status === 'Running').length, students: new Set(S.enrolments.filter(e => ids.includes(e.classId) && e.status === 'Active').map(e => e.childId)).size, past: new Set(pastStudentsOf(ids).map(e => e.childId)).size, hours: teacherHours(t.id, wp, null).hours }; }).sort((a, b) => b.students - a.students);
+  UI.reportCsv = [['Class', 'Time', 'Teacher', 'Active', 'Pending', 'Waitlist', 'Capacity', 'Past students'], ...classes.map(x => [clsCourse(x.c).title, schedText(x.c).short, teacherName(x.c), x.act, x.pend, x.wl, x.c.capacity, x.past])];
+  return h`<section class="panel" style="margin-bottom:18px">${hBars({ title: 'How full each running class is', rows: classes.filter(x => !isO2OClass(x.c)).slice(0, 15).map(x => ({ label: `${clsCourse(x.c).title} · ${schedText(x.c).short}`, value: Math.round(x.act / (x.c.capacity || 1) * 100), sub: `${x.act} of ${x.c.capacity}` })), fmt: v => v + '%' })}</section>
+  <div class="row" style="justify-content:flex-end;margin-bottom:10px"><button class="btn btn-outline btn-sm" data-act="copyCsv">${ic('copy')}Copy classes as CSV</button></div>
+  ${tableHTML(['Class', 'Teacher', 'Active', 'Pending', 'Waitlist', 'Capacity', 'Past students', ''], classes.map(x => h`<tr>${td('Class', h`<strong>${clsCourse(x.c).title}</strong>${isO2OClass(x.c) ? h` ${chip('1:1', 'chip-purple')}` : ''}<br><span class="small muted">${schedText(x.c).short}</span>`)}${td('Teacher', teacherName(x.c))}${td('Active', x.act)}${td('Pending', x.pend)}${td('Waitlist', x.wl)}${td('Capacity', x.c.capacity)}${td('Past students', x.past)}${td('', h`<button class="btn btn-ghost btn-sm" data-act="acEdit" data-id="${x.c.id}">Students &amp; history</button>`, 'act')}</tr>`), { plain: true, empty: 'No running classes match.' })}
+  <h2 style="margin:22px 0 10px;font-size:1.1rem">Teachers</h2>
+  ${tableHTML(['Teacher', 'Running classes', 'Current students', 'Past students', `Hours (${periodLabel(wp, SITE.wageMonthStart)})`, ''], teachers.map(x => h`<tr>${td('Teacher', h`<strong>${x.t.name}</strong>`)}${td('Running classes', x.classes)}${td('Current students', x.students)}${td('Past students', x.past)}${td('Hours', x.hours)}${td('', h`<button class="btn btn-ghost btn-sm" data-act="repTeacher" data-id="${x.t.id}">Students</button>`, 'act')}</tr>`), { plain: true, empty: 'No teachers yet.' })}`;
 }
+/* Summaries that open from any child or parent name in Reports. */
+Actions.repChild = t => {
+  const k = childById(t.dataset.id); if (!k) return;
+  const en = S.enrolments.filter(e => e.childId === k.id && classById(e.classId)).sort((a, b) => (b.created || '').localeCompare(a.created || ''));
+  openModal({ title: `${k.first} ${k.last}`, wide: true, body: h`<dl class="kv"><dt>Stage</dt><dd>${k.stage} · ${SYS[k.sys].short}</dd><dt>Parent</dt><dd>${parentLink(k.parentId)}</dd><dt>Courses</dt><dd>${en.filter(e => e.status === 'Active').length} current, ${en.filter(e => ['Completed', 'Withdrawn'].includes(e.status)).length} past</dd></dl>
+    ${tableHTML(['Course', 'Teacher', 'Status', 'Started', 'Ended', ''], en.map(e => { const cl = classById(e.classId); return h`<tr>${td('Course', h`${clsCourse(cl).title}<br><span class="small muted">${schedText(cl).short}</span>`)}${td('Teacher', teacherName(cl))}${td('Status', h`${statusChip(e.status)}${e.endReason ? h`<div class="small muted">${e.endReason}</div>` : ''}`)}${td('Started', startedOn(e) ? fmtDate(startedOn(e), 'dmy') : '—')}${td('Ended', e.endedOn ? fmtDate(e.endedOn, 'dmy') : '—')}${td('', h`<button class="btn btn-ghost btn-sm" data-act="aeDetails" data-id="${e.id}">History</button>`, 'act')}</tr>`; }), { plain: true, empty: 'No courses yet.' })}`,
+    foot: h`<a class="btn btn-outline" href="#/admin/families/child/${k.id}" data-act="closeModal">Open full profile</a><button class="btn btn-primary" data-act="closeModal">Close</button>` });
+};
+Actions.repParent = t => {
+  const p = userById(t.dataset.id); if (!p) return; const ks = childrenOf(p.id), m = parentMoney(p.id), inv = S.invoices.filter(i => i.parentId === p.id).sort((a, b) => (b.issued || '').localeCompare(a.issued || '')).slice(0, 8);
+  openModal({ title: p.name, wide: true, body: h`<dl class="kv"><dt>Email</dt><dd>${p.email}</dd><dt>Phone</dt><dd>${p.phone || '—'}</dd><dt>Joined</dt><dd>${p.created ? fmtDate(p.created, 'dmy') : '—'}</dd><dt>Children</dt><dd>${ks.length ? raw(ks.map(k => String(childLink(k)) + ` (${esc(k.stage)})`).join(', ')) : 'None yet'}</dd>${canAdmin('invoices') ? h`<dt>Paid so far</dt><dd>${money(m.paid)}</dd><dt>Outstanding</dt><dd>${money(m.due)}${m.over ? ` (${plural(m.over, 'overdue invoice')})` : ''}</dd>` : ''}${(p.discounts || []).some(d => !d.usedOn) ? h`<dt>Discounts waiting</dt><dd>${p.discounts.filter(d => !d.usedOn).map(d => discountLabel(d.type)).join(', ')}</dd>` : ''}</dl>
+    ${canAdmin('invoices') && inv.length ? h`<h3 class="h3s" style="margin-top:12px">Recent invoices</h3>${tableHTML(['Invoice', 'Period', 'Total', 'Status'], inv.map(i => h`<tr>${td('Invoice', i.id)}${td('Period', i.period)}${td('Total', money(invoiceTotals(i).total))}${td('Status', i.status === 'Due' && isOverdue(i) ? statusChip('Overdue') : statusChip(i.status))}</tr>`), { plain: true })}` : ''}`,
+    foot: h`<a class="btn btn-outline" href="#/admin/families/parent/${p.id}" data-act="closeModal">Open full profile</a><button class="btn btn-primary" data-act="closeModal">Close</button>` });
+};
+Actions.repTeacher = t => {
+  const te = userById(t.dataset.id), ids = S.classes.filter(c => c.teacherId === te.id).map(c => c.id), now = S.enrolments.filter(e => ids.includes(e.classId) && e.status === 'Active' && childById(e.childId)), past = pastStudentsOf(ids);
+  openModal({ title: `${te.name}: students`, wide: true, body: h`<h3 class="h3s">Current students (${now.length})</h3>${now.length ? h`<div class="list">${now.map(e => { const k = childById(e.childId); return h`<div class="li"><div class="grow"><div class="t">${childLink(k)} <span class="small muted">${k.stage}</span></div><div class="s">${clsCourse(classById(e.classId)).title} · since ${fmtDate(startedOn(e) || e.created, 'dmy')}</div></div></div>`; })}</div>` : h`<p class="muted small">None.</p>`}
+    <h3 class="h3s" style="margin-top:12px">Past students (${past.length})</h3>${past.length ? h`<div class="list">${past.map(e => pastLine(e, ids))}</div>` : h`<p class="muted small">None yet.</p>`}`, foot: h`<button class="btn btn-primary" data-act="closeModal">Close</button>` });
+};
 async function loadAuditLog() { const r = await api('admin-tools?log=1'); UI.auditLog = r.ok ? r.data.log : []; }
 function reportsLog() {
   if (!UI.auditLog) return h`<p class="muted">Loading…</p>`;
-  return h`<p class="muted">Who did what in the admin portal, newest first (kept for 12 months).</p>${tableHTML(['When', 'Who', 'What', 'Details'], UI.auditLog.map(l => h`<tr>${td('When', new Date(l.at).toLocaleString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}${td('Who', l.who)}${td('What', l.action)}${td('Details', h`<span class="small">${l.detail}</span>`)}</tr>`), { plain: true, empty: 'Nothing logged yet.' })}`;
+  const term = (UI.repq || '').toLowerCase(), list = UI.auditLog.filter(l => !term || (l.who + ' ' + l.action + ' ' + (l.detail || '')).toLowerCase().includes(term));
+  UI.reportCsv = [['When', 'Who', 'What', 'Details'], ...list.map(l => [new Date(l.at).toISOString(), l.who, l.action, l.detail || ''])];
+  return h`<div class="toolbar"><p class="muted" style="margin:0">Who did what in the admin portal, newest first (kept for 12 months).</p><div class="grow"></div>${searchBox('repq', UI.repq, 'repSearch', 'Search the log')}<button class="btn btn-outline btn-sm" data-act="copyCsv">${ic('copy')}Copy as CSV</button></div>${tableHTML(['When', 'Who', 'What', 'Details'], list.map(l => h`<tr>${td('When', new Date(l.at).toLocaleString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}${td('Who', l.who)}${td('What', l.action)}${td('Details', l.detail || '')}</tr>`), { plain: true, empty: 'Nothing logged yet.' })}`;
 }
+const REP_TABS = [['overview', 'Overview'], ['enrolments', 'Enrolments'], ['families', 'Families'], ['money', 'Money', 'invoices'], ['classes', 'Classes & teachers'], ['log', 'Activity log']];
 R('/admin/reports', (p, q, u) => {
-  const tab = ['money', 'classes', 'log'].includes(q.tab) ? q.tab : 'enrolments';
-  const tabs = [['enrolments', 'Enrolments'], ...(canAdmin('invoices') ? [['money', 'Money']] : []), ['classes', 'Class sizes'], ['log', 'Activity log']];
-  const head = h`<div class="tabs">${tabs.map(([id, l]) => h`<a href="#/admin/reports${id === 'enrolments' ? '' : qs({ tab: id })}" ${tab === id ? raw('aria-current="page"') : ''}>${l}</a>`)}</div>`;
-  if (tab !== 'enrolments') { const page = adminPage('Reports & Export', 'bar-chart', 'Enrolments, money, class sizes and the activity log', h`${head}${tab === 'money' ? reportsMoney() : tab === 'classes' ? reportsClasses() : reportsLog()}`); page.after = () => { if (LIVE_BACKEND && tab === 'log') liveRefresh(loadAuditLog()); if (LIVE_BACKEND && tab === 'money') liveRefresh(mirrorAllInvoices(u)); }; return page; }
-  const F = { sys: q.system || '', status: q.status || '', level: q.level || '' };
-  const rows = S.enrolments.map(e => ({ e, k: childById(e.childId), cl: classById(e.classId) })).filter(x => x.k && (!F.status || x.e.status === F.status) && (!F.sys || clsCourse(x.cl).sys === F.sys) && (!F.level || clsCourse(x.cl).level === F.level));
-  UI.reportRows = rows.map(x => [x.k.first + ' ' + x.k.last, x.k.stage, pname(x.k.parentId), clsCourse(x.cl).title, x.e.status]);
-  return adminPage('Reports & Export', 'bar-chart', 'Enrolments, money, class sizes and the activity log', h`${head}<div class="toolbar"><div class="field"><label for="rs">Education system</label><select class="sel" id="rs" data-on="rep" data-k="system"><option value="">All</option>${Object.values(SYS).map(s => h`<option value="${s.id}" ${F.sys === s.id ? raw('selected') : ''}>${s.short}</option>`)}</select></div><div class="field"><label for="rl">Level</label><select class="sel" id="rl" data-on="rep" data-k="level"><option value="">All</option>${Object.values(SYS).flatMap(s => s.levels).map(l => h`<option value="${l.id}" ${F.level === l.id ? raw('selected') : ''}>${l.name}</option>`)}</select></div><div class="field"><label for="rt">Status</label><select class="sel" id="rt" data-on="rep" data-k="status"><option value="">All</option>${['Active', 'Pending Confirmation', 'Waitlisted', 'Completed', 'Withdrawn', 'Declined'].map(s => h`<option ${F.status === s ? raw('selected') : ''}>${s}</option>`)}</select></div><div class="grow"></div><button class="btn btn-primary" data-act="copyCsv">${ic('copy')}Copy CSV</button></div>
-  <p class="muted"><strong>${rows.length}</strong> enrolments in this view.</p>${tableHTML(['Child', 'Stage', 'Parent', 'Course', 'Status'], UI.reportRows.slice(0, 40).map(r => h`<tr>${r.map((c, i) => td(['Child', 'Stage', 'Parent', 'Course', 'Status'][i], c))}</tr>`), { plain: true, empty: 'No matching enrolments.' })}${rows.length > 40 ? h`<p class="form-note">Preview shows the first 40 rows. The copied CSV contains all ${rows.length}.</p>` : ''}`);
+  const tabs = REP_TABS.filter(t => !t[2] || canAdmin(t[2])), tab = tabs.some(t => t[0] === q.tab) ? q.tab : 'overview', F = repFilter(q);
+  const sel = (id, label, k, cur, opts) => h`<div class="field"><label for="${id}">${label}</label><select class="sel" id="${id}" data-on="rep" data-k="${k}">${opts.map(([v, l]) => h`<option value="${v}" ${String(cur) === String(v) ? raw('selected') : ''}>${l}</option>`)}</select></div>`;
+  const filters = ['log'].includes(tab) ? '' : h`<div class="toolbar rep-filters">${sel('rr', 'Time range', 'range', F.range, [[3, 'Last 3 months'], [6, 'Last 6 months'], [12, 'Last 12 months']])}${sel('rs', 'Education system', 'system', F.sys, [['', 'All'], ...Object.values(SYS).map(s => [s.id, s.short])])}${sel('rsub', 'Subject', 'subject', F.subject, [['', 'All subjects'], ...[...new Set(S.courses.map(c => c.subject))].map(s => [s, subj(s).name]).sort((a, b) => a[1].localeCompare(b[1]))])}${sel('rl', 'Level', 'level', F.level, [['', 'All levels'], ...[...new Set(S.courses.map(c => c.level))].map(l => [l, levelName(l)])])}</div>`;
+  const body = tab === 'enrolments' ? repEnrolments(F, q) : tab === 'families' ? repFamilies(F, q) : tab === 'money' ? repMoney(F) : tab === 'classes' ? repClasses(F) : tab === 'log' ? reportsLog() : repOverview(F);
+  const page = adminPage('Reports', 'bar-chart', 'Numbers, charts and full lists for everything on the site', h`<div class="tabs">${tabs.map(([id, l]) => h`<a href="#/admin/reports${id === 'overview' ? '' : qs({ ...q, tab: id, status: undefined, who: undefined })}" ${tab === id ? raw('aria-current="page"') : ''}>${l}</a>`)}</div>${filters}${body}`);
+  page.after = () => {
+    if (!LIVE_BACKEND) return;
+    if (tab === 'log') liveRefresh(loadAuditLog());
+    else liveRefresh(Promise.all([mirrorEnrolments(u), mirrorDirectory(u), canAdmin('invoices') ? mirrorAllInvoices(u) : null]));
+  };
+  return page;
 }, AR);
 Changes.rep = el => setQuery({ [el.dataset.k]: el.value });
+Actions.repStatus = t => setQuery({ status: t.dataset.s });
+Actions.repWho = t => setQuery({ who: t.dataset.w });
+Changes.repSearch = el => { UI.repq = el.value; render({ keepScroll: true }); };
 Actions.copyCsv = () => {
-  const csv = [['Child', 'Stage', 'Parent', 'Course', 'Status'], ...(UI.reportRows || [])].map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n');
-  const ok = () => toast('CSV copied to your clipboard.'); const fail = () => { const t = document.createElement('textarea'); t.value = csv; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); ok(); } catch (e) { toast('Copy is not available in this browser.'); } t.remove(); };
+  const csv = (UI.reportCsv || []).map(r => r.map(c => '"' + String(c ?? '').replace(/"/g, '""') + '"').join(',')).join('\n');
+  const ok = () => toast('Copied. Paste it into Excel or Google Sheets.'); const fail = () => { const t = document.createElement('textarea'); t.value = csv; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); ok(); } catch (e) { toast('Copy is not available in this browser.'); } t.remove(); };
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(csv).then(ok, fail); else fail();
 };
+/* Hover tooltips for chart marks (anything with data-tip inside a chart). */
+(function chartTips() {
+  let tip;
+  document.addEventListener('pointermove', ev => {
+    const el = ev.target.closest && ev.target.closest('.chart-fig [data-tip]');
+    if (!el) { if (tip) tip.hidden = true; return; }
+    if (!tip) { tip = document.createElement('div'); tip.className = 'chart-tip'; document.body.appendChild(tip); }
+    tip.textContent = el.getAttribute('data-tip'); tip.hidden = false;
+    const x = Math.min(ev.clientX + 14, window.innerWidth - tip.offsetWidth - 8), y = ev.clientY - tip.offsetHeight - 12;
+    tip.style.left = x + 'px'; tip.style.top = (y < 8 ? ev.clientY + 16 : y) + 'px';
+  });
+})();
 
 /* ---- setup & integrations ---- */
 function copyBlock(id, label) { return h`<div class="doc" style="padding:14px 16px;background:var(--bg-soft);position:relative"><pre id="${id}" style="white-space:pre-wrap;word-break:break-word;margin:0;font-size:.85rem;font-family:ui-monospace,Consolas,monospace">${label}</pre><button class="btn btn-outline btn-sm" style="position:absolute;top:10px;right:10px" data-act="copyBlock" data-target="${id}">${ic('copy')}Copy</button></div>`; }
@@ -790,7 +1057,12 @@ Actions.copyBlock = t => {
 };
 Actions.recheckBackend = async () => { toast('Checking…'); await detectBackend(); render({ keepScroll: true }); };
 
+/* Settings (was "Setup & Integrations"): website details, discounts, which emails parents
+   get, notifications and daily tasks, the moderator's own password, and system status
+   (connections that are already done stay out of the way). */
+const SETTINGS_TABS = [['site', 'Website'], ['discounts', 'Discounts'], ['emails', 'Emails to parents'], ['tasks', 'Notifications & daily tasks'], ['system', 'System']];
 R('/admin/setup', (p, q, u) => {
+  const tab = SETTINGS_TABS.some(t => t[0] === q.tab) ? q.tab : 'site';
   const ok = LIVE_BACKEND;
   const statusCard = ok
     ? h`<div class="alert alert-ok">${ic('check-circle')}<span><strong>Connected.</strong> Accounts, the catalogue, enrolments, homework, messages, resources, attendance, assessments and the contact form are all real and shared — this is running on Netlify's own Functions and Blobs storage.</span></div>`
@@ -801,21 +1073,26 @@ R('/admin/setup', (p, q, u) => {
   const paymentsCard = PAYMENTS_CONFIGURED
     ? h`<div class="alert alert-ok">${ic('check-circle')}<span><strong>Stripe is connected.</strong> Families can pay real invoices online, by card.</span></div>`
     : h`<div class="alert alert-warn">${ic('alert-triangle')}<span><strong>Online payment isn't connected yet.</strong> Invoices still work — families just see payment instructions instead of a "Pay Now" button. See "4. Online payment" below to turn it on.</span></div>`;
-  const live = h`<div class="panel"><h2><span class="l">${ic('zap')}What's real right now</span></h2><ul class="ticks">
-    <li>${ic('check-circle')}<span>Parent sign-up and sign-in, teacher accounts (created by admin), and your own admin login.</span></li>
-    <li>${ic('check-circle')}<span>Adding and editing children — saved for real, per parent.</span></li>
-    <li>${ic('check-circle')}<span>The course and class catalogue — seeded automatically from the sample data the first time you visit Admin → Courses, then fully editable for real.</span></li>
-    <li>${ic('check-circle')}<span>Enrolment requests — a parent's request, and your approve / decline / waitlist / move decision, are both saved for real.</span></li>
-    <li>${ic('check-circle')}<span>Homework (set, submit, mark), lesson resources, messages, attendance and assessments — all real, checked across independent sign-ins.</span></li>
-    <li>${ic('check-circle')}<span>The contact form and Help &amp; Support requests — visible for real in Support Queue.</span></li>
-    <li>${ic(EMAIL_CONFIGURED ? 'check-circle' : 'clock')}<span>Real "confirm your email" and "forgot password" emails — ${EMAIL_CONFIGURED ? 'connected and working.' : 'optional, see step 3 below.'}</span></li>
-    <li>${ic(PAYMENTS_CONFIGURED ? 'check-circle' : 'clock')}<span>Real invoices, generated from actual enrolments, with online card payment via Stripe — ${PAYMENTS_CONFIGURED ? 'connected and working.' : 'optional, see step 4 below.'}</span></li>
-    <li class="small muted" style="list-style:none;margin-left:-30px">Enrolments, Support Queue and Parents &amp; Children each have a Refresh button, since new requests from other people don't appear automatically.</li></ul></div>`;
-  const page = adminPage('Setup & Integrations', 'key', 'A real backend, mostly with no third-party account needed — just Netlify itself', h`
-  ${statusCard}${emailCard}${paymentsCard}
-  <div class="row" style="margin-bottom:20px">${btn2('Check connection again', 'recheckBackend', 'refresh')}</div>
-  ${pushPanel('admin')}
-  <section class="panel" style="margin-bottom:20px"><h2><span class="l">${ic('clock')}Daily tasks</span></h2><p class="muted">Every morning the site sends lesson reminders for the next day, chases unpaid invoices, takes families off classes once their leaving date has passed, and (if switched on) creates the monthly invoices and releases unpaid held places. ${UI.lastDaily ? h`Last run: <strong>${UI.lastDaily.date}</strong> — ${plural(UI.lastDaily.reminders || 0, 'reminder')}, ${plural(UI.lastDaily.invoiceReminders || 0, 'invoice reminder')}, ${plural(UI.lastDaily.left || 0, 'family', 'families')} left a class.` : ''}</p>${LIVE_BACKEND ? h`<button class="btn btn-outline" data-act="runDaily">${ic('refresh')}Run them now</button>` : ''}</section>
+  const allGood = LIVE_BACKEND && EMAIL_CONFIGURED && PAYMENTS_CONFIGURED;
+  let body;
+  if (tab === 'site') body = h`  <section class="panel" id="site-details"><h2><span class="l">${ic('settings')}Site details</span></h2><p class="muted">Shown across the whole public site and footer. Saves instantly — no redeploy needed.</p>
+    <form data-form="siteDetails" novalidate><div class="form-grid">
+      ${fld({ name: 'name', label: 'Organisation name', req: 1, value: SITE.name })}${fld({ name: 'tagline', label: 'Tagline', value: SITE.tagline })}
+      ${fld({ name: 'phone', label: 'Phone (displayed)', req: 1, value: SITE.phone })}${fld({ name: 'phoneHref', label: 'Phone (link, e.g. +442012345678)', req: 1, value: SITE.phoneHref })}
+      ${fld({ name: 'email', label: 'Email address', type: 'email', req: 1, value: SITE.email })}${fld({ name: 'whatsapp', label: 'WhatsApp number (digits only, no +)', value: SITE.whatsapp, hint: 'Leave blank to hide WhatsApp buttons.' })}
+      ${fld({ name: 'hours', label: 'Support hours', value: SITE.hours })}
+      ${fld({ name: 'facebook', label: 'Facebook URL', value: SITE.social.facebook || '' })}${fld({ name: 'instagram', label: 'Instagram URL', value: SITE.social.instagram || '' })}
+      ${fld({ name: 'youtube', label: 'YouTube URL', value: SITE.social.youtube || '' })}${fld({ name: 'linkedin', label: 'LinkedIn URL', value: SITE.social.linkedin || '' })}
+      ${fld({ name: 'tiktok', label: 'TikTok URL', value: SITE.social.tiktok || '' })}
+    </div><button class="btn btn-primary" type="submit" style="margin-top:16px">Save site details</button></form></section>`;
+  else if (tab === 'discounts') body = discountsSettings();
+  else if (tab === 'emails') body = parentEmailsSettings();
+  else if (tab === 'tasks') body = h`${pushPanel('admin')}
+  <section class="panel" style="margin-bottom:20px"><h2><span class="l">${ic('clock')}Daily tasks</span></h2><p class="muted">Every morning the site sends lesson reminders for the next day, chases unpaid invoices, takes families off classes once their leaving date has passed, and (if switched on) creates the monthly invoices and releases unpaid held places. ${UI.lastDaily ? h`Last run: <strong>${UI.lastDaily.date}</strong> — ${plural(UI.lastDaily.reminders || 0, 'reminder')}, ${plural(UI.lastDaily.invoiceReminders || 0, 'invoice reminder')}, ${plural(UI.lastDaily.left || 0, 'family', 'families')} left a class.` : ''}</p>${LIVE_BACKEND ? h`<button class="btn btn-outline" data-act="runDaily">${ic('refresh')}Run them now</button>` : ''}</section>`;
+  else body = h`${allGood ? h`<div class="alert alert-ok">${ic('check-circle')}<span><strong>Everything is connected:</strong> the backend, email sending and Stripe payments are all working.</span></div>` : h`${statusCard}${emailCard}${paymentsCard}`}
+  <div class="row" style="margin:12px 0 20px">${btn2('Check connection again', 'recheckBackend', 'refresh')}</div>
+  ${fileStorageSection()}
+  <details class="panel" style="margin-top:18px"><summary><strong>Setup guide</strong> <span class="small muted">— how the site was connected (Netlify, admin login, email, Stripe). Only needed if something changes.</span></summary><div style="margin-top:14px">
   <div class="stack">
     <section class="panel"><h2><span class="l">${ic('key')}How this works</span></h2><p class="muted mb0">This site's accounts, catalogue, enrolments, homework and messages all run on <strong>Netlify Functions</strong> (small bits of server code) and <strong>Netlify Blobs</strong> (Netlify's own built-in storage) — both included automatically with any Netlify site, at no extra cost for this scale of use. No account to create, no API key to paste, for any of that. Only real email (step 3) needs a small, optional third-party service.</p></section>
 
@@ -846,24 +1123,62 @@ R('/admin/setup', (p, q, u) => {
 
     <section class="panel"><h2><span class="l">${ic('folder')}Lesson resources (Google Drive)</span></h2><p class="muted mb0">No connection needed for this — it already works. A teacher opens Teaching Resources, pastes a Google Drive share link for each file, and publishes. Set the Drive file to "Anyone with the link can view" before pasting it in.</p></section>
 
-    ${fileStorageSection()}
-    ${live}
   </div>
-
-  <section class="panel" id="site-details" style="margin-top:22px"><h2><span class="l">${ic('settings')}Site details</span></h2><p class="muted">Shown across the whole public site and footer. Saves instantly — no redeploy needed.</p>
-    <form data-form="siteDetails" novalidate><div class="form-grid">
-      ${fld({ name: 'name', label: 'Organisation name', req: 1, value: SITE.name })}${fld({ name: 'tagline', label: 'Tagline', value: SITE.tagline })}
-      ${fld({ name: 'phone', label: 'Phone (displayed)', req: 1, value: SITE.phone })}${fld({ name: 'phoneHref', label: 'Phone (link, e.g. +442012345678)', req: 1, value: SITE.phoneHref })}
-      ${fld({ name: 'email', label: 'Email address', type: 'email', req: 1, value: SITE.email })}${fld({ name: 'whatsapp', label: 'WhatsApp number (digits only, no +)', value: SITE.whatsapp, hint: 'Leave blank to hide WhatsApp buttons.' })}
-      ${fld({ name: 'hours', label: 'Support hours', value: SITE.hours })}${fld({ name: 'siblingDiscount', label: 'Sibling discount %', type: 'number', value: SITE.siblingDiscount, attrs: 'min="0" max="100"' })}
-      ${fld({ name: 'multiCourseLessons', label: 'Lessons needed for multi-course discount', type: 'number', value: SITE.multiCourseLessons, attrs: 'min="0"', hint: 'Total lessons a parent must select across their chosen courses before the discount below applies. 0 turns this off.' })}${fld({ name: 'multiCourseDiscount', label: 'Multi-course discount %', type: 'number', value: SITE.multiCourseDiscount, attrs: 'min="0" max="100"' })}
-      ${fld({ name: 'facebook', label: 'Facebook URL', value: SITE.social.facebook || '' })}${fld({ name: 'instagram', label: 'Instagram URL', value: SITE.social.instagram || '' })}
-      ${fld({ name: 'youtube', label: 'YouTube URL', value: SITE.social.youtube || '' })}${fld({ name: 'linkedin', label: 'LinkedIn URL', value: SITE.social.linkedin || '' })}
-      ${fld({ name: 'tiktok', label: 'TikTok URL', value: SITE.social.tiktok || '' })}
-    </div><button class="btn btn-primary" type="submit" style="margin-top:16px">Save site details</button></form></section>`);
-  page.after = () => { if (LIVE_BACKEND && !UI.storageSettings) liveRefresh(loadStorageSettings()); if (LIVE_BACKEND) liveRefresh(refreshPushState()); if (LIVE_BACKEND) liveRefresh(api('admin-tools').then(r => { UI.lastDaily = r.ok ? r.data.lastRun : null; })); };
+  </div></details>`;
+  const page = adminPage('Settings', 'settings', 'Website details, discounts, emails, notifications and system status', h`<div class="tabs" role="navigation" aria-label="Settings sections">${SETTINGS_TABS.map(([id, l]) => h`<a href="#/admin/setup${id === 'site' ? '' : qs({ tab: id })}" ${tab === id ? raw('aria-current="page"') : ''}>${l}</a>`)}</div>${body}`);
+  page.after = () => {
+    if (!LIVE_BACKEND) return;
+    if (tab === 'system' && !UI.storageSettings) liveRefresh(loadStorageSettings());
+    if (tab === 'tasks') { liveRefresh(refreshPushState()); liveRefresh(api('admin-tools').then(r => { UI.lastDaily = r.ok ? r.data.lastRun : null; })); }
+    if (tab === 'emails') liveRefresh(api('admin-tools?emails=1').then(r => { if (r.ok) UI.parentEmails = r.data; }));
+  };
   return page;
 }, AR);
+R('/admin/settings', () => ({ redirect: '/admin/setup' }), AR);
+/* Every admin/moderator: their own password and phone notifications (no permission needed). */
+R('/admin/account', (p, q, u) => { const page = adminPage('My account', 'user', u.mod ? 'Your moderator login' : 'The main admin login', h`${myAdminAccount(u)}<div style="margin-top:18px">${pushPanel('admin')}</div>`); page.after = () => { if (LIVE_BACKEND) liveRefresh(refreshPushState()); }; return page; }, AR);
+function discountsSettings() {
+  return h`<section class="panel" style="max-width:760px"><h2><span class="l">${ic('sparkles')}Discounts</span></h2>
+    <form data-form="discountSettings" novalidate>
+      <h3 class="h3s">Automatic</h3><div class="form-grid">${fld({ name: 'siblingDiscount', label: 'Sibling discount %', type: 'number', value: SITE.siblingDiscount ?? 0, attrs: 'min="0" max="100"', hint: 'Off the monthly invoice when a family has more than one child enrolled.' })}<div></div>
+      ${fld({ name: 'multiCourseLessons', label: 'Lessons needed for multi-course discount', type: 'number', value: SITE.multiCourseLessons ?? 0, attrs: 'min="0"', hint: 'Total lessons a parent selects across courses at once.' })}${fld({ name: 'multiCourseDiscount', label: 'Multi-course discount %', type: 'number', value: SITE.multiCourseDiscount ?? 0, attrs: 'min="0" max="100"' })}</div>
+      <h3 class="h3s" style="margin-top:16px">Added by you to a family (Parents &amp; Children → parent → Discounts)</h3><p class="small muted">Each one comes off that family's next invoice once.</p><div class="form-grid">
+      ${fld({ name: 'referralDiscountLabel', label: 'Referral discount name', value: SITE.referralDiscountLabel || 'Refer a friend' })}${fld({ name: 'referralDiscount', label: 'Referral discount %', type: 'number', value: SITE.referralDiscount ?? 5, attrs: 'min="0" max="100"' })}
+      ${fld({ name: 'groupDiscountLabel', label: 'Group discount name', value: SITE.groupDiscountLabel || 'Group of 6' })}${fld({ name: 'groupDiscount', label: 'Group discount %', type: 'number', value: SITE.groupDiscount ?? 50, attrs: 'min="0" max="100"' })}
+      ${fld({ name: 'groupDiscountInfo', label: 'Group discount details (shown to you when adding it)', type: 'textarea', rows: 2, value: SITE.groupDiscountInfo || '', full: 1 })}</div>
+      <button class="btn btn-primary" type="submit" style="margin-top:16px">Save discounts</button></form></section>`;
+}
+Forms.discountSettings = async (f, v) => {
+  const body = { siblingDiscount: +v.siblingDiscount || 0, multiCourseLessons: +v.multiCourseLessons || 0, multiCourseDiscount: +v.multiCourseDiscount || 0, referralDiscount: +v.referralDiscount || 0, referralDiscountLabel: v.referralDiscountLabel, groupDiscount: +v.groupDiscount || 0, groupDiscountLabel: v.groupDiscountLabel, groupDiscountInfo: v.groupDiscountInfo };
+  if (Object.entries(body).some(([k, x]) => typeof x === 'number' && /Discount$/.test(k) && (x < 0 || x > 100))) { toast('Percentages must be between 0 and 100.'); return; }
+  if (LIVE_BACKEND) { const r = await api('pricing', { method: 'POST', body }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } }
+  S.settings = { ...S.settings, ...body }; applySiteSettings(); save(); toast('Discounts saved.'); render({ keepScroll: true });
+};
+function parentEmailsSettings() {
+  const d = UI.parentEmails;
+  if (!LIVE_BACKEND) return h`<p class="muted">Available on the live site.</p>`;
+  if (!d) return h`<p class="muted">Loading…</p>`;
+  const groups = [...new Set(d.kinds.map(k => k.group))];
+  return h`<section class="panel" style="max-width:760px"><h2><span class="l">${ic('mail')}Which emails parents get</span></h2><p class="muted">Switch off any you don't want sent. Parents still see each update in My MEA (and as a phone notification if they have the app); only the email is skipped. Account emails — confirming an email address, password resets and set-up links — are always sent.</p>
+    ${groups.map(g => h`<h3 class="h3s" style="margin-top:14px">${g}</h3>${d.kinds.filter(k => k.group === g).map(k => h`<label class="toggle"><span><strong>${k.label}</strong></span><span class="sw"><input type="checkbox" data-on="parentEmail" data-k="${k.key}" ${d.settings[k.key] ? raw('checked') : ''}><span></span></span></label>`)}`)}
+    <p class="small muted" style="margin-top:12px">Parents can also turn optional emails off for themselves in their own Settings.</p></section>`;
+}
+Changes.parentEmail = async el => {
+  const k = el.dataset.k, r = await api('admin-tools', { method: 'PATCH', body: { parentEmails: { [k]: el.checked } } });
+  if (!r.ok) { el.checked = !el.checked; toast((r.data && r.data.error) || 'Could not save — please try again.'); return; }
+  UI.parentEmails.settings = r.data.settings; toast(el.checked ? 'Parents will get this email.' : 'This email is now off for all parents.');
+};
+function myAdminAccount(u) {
+  if (!u.mod) return h`<section class="panel" style="max-width:640px"><h2><span class="l">${ic('key')}Main admin login</span></h2><p class="muted mb0">The main admin username and password are set in Netlify (Site configuration → Environment variables → <code>ADMIN_USERNAME</code> and <code>ADMIN_PASSWORD</code>). Change them there, then redeploy. Moderators change their own password on this tab.</p></section>`;
+  return h`<section class="panel" style="max-width:640px"><h2><span class="l">${ic('key')}Change my password</span></h2><p class="small muted">Signed in as <strong>${u.name}</strong> (${u.email}). Changing your password signs you out on other devices.</p><form data-form="modPwSelf" novalidate class="stack">${fld({ name: 'current', label: 'Current password', type: 'password', req: 1, auto: 'current-password' })}${fld({ name: 'password', label: 'New password', type: 'password', req: 1, auto: 'new-password', hint: 'At least 8 characters, including a number.' })}${fld({ name: 'confirm', label: 'Confirm new password', type: 'password', req: 1, auto: 'new-password' })}<button class="btn btn-primary" type="submit">Update password</button></form></section>`;
+}
+Forms.modPwSelf = async (f, v) => {
+  const e = {}; if (!v.current) e.current = 'Enter your current password.'; if (v.password.length < 8 || !/\d/.test(v.password)) e.password = 'Use at least 8 characters, including a number.'; if (v.confirm !== v.password) e.confirm = 'The passwords do not match.';
+  if (!showErrors(f, e)) return;
+  const r = await api('moderators', { method: 'POST', body: { action: 'password', current: v.current, password: v.password } });
+  if (!r.ok) { showErrors(f, { [(r.data && r.data.field) || 'current']: (r.data && r.data.error) || 'Could not change it — please try again.' }); return; }
+  f.reset(); toast('Password updated.');
+};
 Actions.runDaily = async t => {
   t.disabled = true; toast('Running the daily tasks…');
   const r = await api('admin-tools', { method: 'POST', body: {} }); t.disabled = false;
@@ -876,8 +1191,6 @@ Forms.siteDetails = async (f, v) => {
   const social = Object.fromEntries(['facebook', 'instagram', 'youtube', 'linkedin', 'tiktok'].map(k => [k, v[k]]).filter(([, val]) => val));
   if (Object.values(social).some(x => !/^https:\/\//i.test(x))) { toast('Social links must be full addresses starting with https://'); return; }
   const details = { name: v.name, tagline: v.tagline, phone: v.phone, phoneHref: v.phoneHref, email: v.email, whatsapp: v.whatsapp, hours: v.hours, social };
-  if (LIVE_BACKEND) { const r = await api('pricing', { method: 'POST', body: { siblingDiscount: +v.siblingDiscount || 0, multiCourseLessons: +v.multiCourseLessons || 0, multiCourseDiscount: +v.multiCourseDiscount || 0 } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save the discounts — please try again.'); return; } }
-  S.settings = { ...S.settings, siblingDiscount: +v.siblingDiscount || 0, multiCourseLessons: +v.multiCourseLessons || 0, multiCourseDiscount: +v.multiCourseDiscount || 0 };
   await saveSitePart({ details }, 'Site details saved — every visitor now sees them.');
 };
 
@@ -901,7 +1214,7 @@ R('/admin/invoices', (p, q, u) => {
     <form data-form="billSettings" novalidate><div class="form-grid">${fld({ name: 'day', label: 'Billing month starts on day', type: 'number', value: +SITE.billingMonthStart || 1, attrs: 'min="1" max="28"', hint: '"Pay monthly" covers lessons from today to the end of the billing month.' })}${fld({ name: 'release', label: 'Release a held place if its first invoice is overdue by (days)', type: 'number', value: +SITE.releaseUnpaidDays || 0, attrs: 'min="0" max="60"', hint: '0 = never. The family is emailed and the place offered to the waitlist.' })}</div>
     <div style="margin-top:8px">${chk('auto', 'Create every family\u2019s invoice automatically on the first day of each billing month (due 7 days later)', !!SITE.autoInvoices)}</div>
     <p class="form-note">Families are emailed each new invoice, a reminder 2 days before it's due, and reminders 1 and 7 days after if it's unpaid.</p><button class="btn btn-outline" type="submit">Save billing settings</button></form></section>
-  ${!PAYMENTS_CONFIGURED ? h`<div class="alert alert-warn" style="margin-bottom:16px">${ic('alert-triangle')}<span>Online card payment isn't connected yet — families can still see these invoices, but "Pay Now" won't appear until Stripe is set up in Admin → Setup &amp; Integrations.</span></div>` : ''}
+  ${!PAYMENTS_CONFIGURED ? h`<div class="alert alert-warn" style="margin-bottom:16px">${ic('alert-triangle')}<span>Online card payment isn't connected yet — families can still see these invoices, but "Pay Now" won't appear until Stripe is set up in Admin → Settings → System.</span></div>` : ''}
   <div class="toolbar"><div class="pills" role="group" aria-label="Filter invoices">${[['', 'All'], ['due', 'Unpaid'], ['overdue', 'Overdue'], ['paid', 'Paid'], ['cancelled', 'Cancelled']].map(([k, l]) => h`<button class="pill" data-act="invF" data-f="${k}" aria-pressed="${F === k}">${l}</button>`)}</div><div class="grow"></div>${searchBox('invq', UI.invq, 'invSearch', 'Search invoice, parent or period')}${LIVE_BACKEND ? h`<button class="btn btn-outline btn-sm" data-act="invRefresh">${ic('refresh')}Refresh</button>` : ''}</div>
   ${tableHTML(['Invoice', 'Parent', 'Period', 'Amount', 'Due', 'Status', ''], list.slice(0, 80).map(i => h`<tr>${td('Invoice', i.id)}${td('Parent', pname(i.parentId))}${td('Period', i.period)}${td('Amount', h`${money(invoiceTotals(i).total)}${(i.refunds || []).length ? h`<br><span class="small muted">refunded ${money(i.refunds.reduce((a, r) => a + r.amount, 0))}</span>` : ''}`)}${td('Due', fmtDate(i.due, 'dmy'))}${td('Status', invChip(i))}${td('', h`<div class="row" style="gap:6px;justify-content:flex-end">${i.status === 'Due' ? h`<button class="btn btn-primary btn-sm" data-act="markPaidManual" data-parent="${i.parentId}" data-id="${i.id}">Mark paid</button><button class="btn btn-outline btn-sm" data-act="invEdit" data-id="${i.id}">Edit</button><button class="btn btn-outline btn-sm" data-act="invCancel" data-id="${i.id}">Cancel</button>` : ''}${['Paid', 'Part refunded'].includes(i.status) ? h`<button class="btn btn-outline btn-sm" data-act="invRefund" data-id="${i.id}">Refund</button>` : ''}</div>`, 'act')}</tr>`), { plain: true, empty: F ? 'No invoices match.' : 'No invoices yet — create this month\u2019s above.' })}`);
 }, AR);
