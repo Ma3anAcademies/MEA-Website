@@ -38,7 +38,7 @@ function headerHTML(path, u) {
   return h`<header class="hdr" id="hdr">
   <div class="topbar topbar-wrap"><div class="wrap"><span class="tb-msg row" style="gap:8px">${ic('heart')}${SITE.tagline}</span>
     <div class="tb-links"><a href="tel:${SITE.phoneHref}">${ic('phone')}${SITE.phone}</a><a href="mailto:${SITE.email}">${ic('mail')}${SITE.email}</a><span>${ic('clock')}${SITE.hours}</span></div></div></div>
-  <div class="wrap navbar"><a class="logo" href="#/" aria-label="Ma3an Education Academies – home"><img src="${IMG.logo_nav}" alt="Ma3an Education Academies – Together" width="137" height="60"></a>
+  <div class="wrap navbar"><a class="logo" href="#/" aria-label="Ma3an Education Academies – home"><img src="${IMG.logo_nav}" alt="Ma3an Education Academies – Together" width="169" height="60"></a>
     <nav class="nav" aria-label="Main"><ul>${NAV.map(item)}</ul></nav>
     <div class="nav-cta desk">${authButtons(u)}</div>
     <button class="burger" data-act="toggleDrawer" aria-expanded="false" aria-controls="drawer" aria-label="Open menu">${ic('menu')}</button></div>
