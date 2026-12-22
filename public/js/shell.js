@@ -13,10 +13,11 @@ const isAct = (path, p) => p === '/' ? path === '/' : (path === p || path.starts
 const NAV = [
   { l: 'Home', p: '/' }, { l: 'About MEA', p: '/about' }, { l: 'Courses & Subjects', p: '/courses', dd: 'courses' },
   { l: 'Timetable', p: '/timetables-fees' }, { l: 'Student Success', p: '/student-success' }, { l: 'Resources', p: '/resources', dd: 'resources' },
-  { l: 'FAQs', p: '/faqs' }, { l: 'Contact Us', p: '/contact' }
+  { l: 'FAQs', p: '/faqs' }, { l: 'Contact Us', p: '/contact', dd: 'contact', also: ['/work-with-us'] }
 ];
 function ddContent(k, mobile) {
   if (k === 'courses') return h`<div class="${mobile ? '' : 'dd-cols'}">${Object.values(SYS).map(s => h`<div><h4>${s.short}</h4>${activeLevels(s.id).map(l => h`<a href="#/courses${qs({ system: s.id, level: l.id })}">${l.name}</a>`)}</div>`)}</div><a href="#/courses${qs({ at: 'course-finder' })}"><strong>Course Finder</strong> – find the right class</a>`;
+  if (k === 'contact') return h`<div><a href="#/contact">Contact us</a><a href="#/work-with-us">Work with us – teachers apply</a></div>`;
   return h`<div>${GUIDE_CATS.map(c => h`<a href="#/resources${qs({ cat: c.id })}">${c.name}</a>`)}</div>`;
 }
 function authButtons(u, mobile) {
@@ -28,7 +29,7 @@ function authButtons(u, mobile) {
   <div class="menu-pop"><div class="who"><strong>${u.name}</strong><div class="small muted">${u.email}</div></div><a href="#${homeFor(u)}">${ic('home')}${label}</a><button data-act="signOut">${ic('log-out')}Sign out</button></div></div>`;
 }
 function headerHTML(path, u) {
-  const cur = n => isAct(path, n.p) ? raw('aria-current="page"') : '';
+  const cur = n => (isAct(path, n.p) || (n.also || []).some(x => isAct(path, x))) ? raw('aria-current="page"') : '';
   const item = n => n.dd
     ? h`<li class="has-dd"><a class="nl" href="#${n.p}" ${cur(n)}>${n.l}</a><button class="dd-btn" data-act="toggleDD" aria-expanded="false" aria-label="Open ${n.l} menu">${ic('chevron-down')}</button><div class="dd">${ddContent(n.dd)}</div></li>`
     : h`<li><a class="nl" href="#${n.p}" ${cur(n)}>${n.l}</a></li>`;
