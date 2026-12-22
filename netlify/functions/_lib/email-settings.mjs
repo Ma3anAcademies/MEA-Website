@@ -39,3 +39,12 @@ export async function parentEmailOn(kind) {
   if (!kind || !KEYS.has(kind)) return true;
   return (await getParentEmailSettings())[kind];
 }
+
+/* Emails to teachers: one master switch, OFF unless admin turns it on (Settings → Emails).
+   While it's off, NOTHING is emailed to any teacher's address — class assignments, new
+   students, cancellations, messages, password resets — checked in email.mjs for every send. */
+export async function teacherEmailsOn() {
+  const v = await store().get("teacher-emails", { type: "json" }).catch(() => null);
+  return !!(v && v.on === true);
+}
+export async function setTeacherEmailsOn(on) { await store().setJSON("teacher-emails", { on: !!on, at: Date.now() }); return !!on; }

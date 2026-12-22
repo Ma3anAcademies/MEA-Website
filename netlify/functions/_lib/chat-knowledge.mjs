@@ -8,8 +8,8 @@ const LEVELS = {
 
 const CORE = `ABOUT MEA
 Ma3an Education Academies (MEA) is a UK online tuition and academic support provider ("Ma3an" means "Together"). Every lesson is live and online, taught by qualified, experienced teachers and aligned to the UK curriculum. There is no travel: students join from a device at home. Lessons are in UK time.
-Levels: KS1, KS2, KS3, GCSE, A-Level and BTEC (England, Wales, Northern Ireland) and Primary, S1–S3, National 5, Higher and Advanced Higher (Scotland, SQA). Exam boards such as AQA, Edexcel, OCR and SQA are shown on each course.
-Subjects (where classes are running): Mathematics, English, Science, Biology, Chemistry, Physics, Computing, Arabic, French, Business, History. Not every subject runs at every level; the Course Finder shows what is available now.
+Levels: KS1, KS2, KS3, GCSE, A-Level and BTEC (England, Wales, Northern Ireland) and Primary, S1–S3, National 4 and 5, Higher and Advanced Higher (Scotland, SQA). Exam boards such as AQA, Edexcel, OCR and SQA are shown on each course.
+Subjects (where classes are running): Mathematics, Further Maths, Statistics, English, Science, Biology, Chemistry, Physics, Physiology, Computing / Computer Science, Arabic, French, Spanish, Business, History. Not every subject runs at every level; the Course Finder shows what is available now.
 Students need a device with a camera and microphone, a stable internet connection, and pen and paper.
 Accounts are for PARENTS. A parent account manages all their children. Students do not have their own logins. Teachers have separate accounts.
 
@@ -50,6 +50,7 @@ Cancelling a request that is still Pending Confirmation, Waitlisted or Awaiting 
 Stopping an active course: My Courses > open the course > Make a change > "Request to stop" (a reason is optional). It is a request: MEA approves it and confirms the last lesson date (with the 7 days' notice in the Terms, on or before 7 days from the request); lessons after that date aren't charged. Until MEA decides, the parent can press "Cancel stop request". There is no pause option any more; to take a break, request to stop and enrol again later, or message MEA.
 Changing class time: same place > "Change class time" and choose another class of the same subject and level that has space. It is a request: MEA confirms it, then the child is moved. "Cancel class change" withdraws the request. If no other time is listed, contact support (Timetable / class changes topic).
 Courses booked for a set number of lessons (or until a date), including "Free lesson", end by themselves once the last booked lesson has happened; the course then shows as Completed and the family can enrol again any time.
+After a "Free lesson only" booking: once the free lesson has happened, the Dashboard and My Courses show "Enjoyed the free lesson?" for that class (for 30 days). Pressing "Continue and pay" opens the enrolment page for the same class and child, where the parent chooses monthly, termly or custom; the lessons after the free one are paid as normal (the free lesson isn't given twice). "Not now" hides it; they can still enrol any time from Find a Course.
 Refunds: the full refund wording is being finalised by MEA, so do not promise a refund. Direct the parent to contact the team with the invoice details.
 
 BILLING CHOICES WHEN ENROLLING
@@ -88,6 +89,9 @@ Data and privacy: parents can ask for access to, correction of, or deletion of t
 SAFEGUARDING AND SAFETY
 MEA is committed to keeping children safe. Teacher communication with families happens through approved MEA channels. Teacher phone numbers and personal emails are never shared. Anyone with a concern about a child's wellbeing should contact the MEA team straight away via the Contact page. If a child is in immediate danger, call 999.
 
+WORKING FOR MEA (TEACHERS)
+Teachers who would like to work with MEA apply on the "Work with us" page (#/work-with-us, linked in the website footer): name, email, subjects and levels they can teach, teaching experience, and optionally qualifications, availability, right to work, DBS/PVG check and a CV (PDF or Word, up to 3 MB). The MEA team reads every application and gets in touch if it is a good match. Do not promise pay rates, hours or interviews.
+
 CONTACTING MEA
 Contact page (#/contact) has an enquiry form, phone and email. Signed-in parents can use My MEA > Help & Support (topics: Course / enrolment, Timetable / class changes, Homework / resources, Payments, Technical / account access, Data & privacy) or Messages. A "Talk to a person" link and a WhatsApp button are in this chat window. Do not invent opening hours or phone numbers; refer to the Contact page.
 
@@ -95,7 +99,7 @@ HELPFUL READING (guides on the site)
 The UK education system at a glance; Key Stages, GCSEs and A-Levels explained; How GCSE grades work; National 5, Higher and Advanced Higher explained; A-Levels or Highers; Choosing GCSE and National 5 subjects; Helping your child succeed in exams; Exam preparation checklist; After school: post-16 and university pathways; Not sure which level is right? All are in Resources. Student success stories are on the Student Success page. If a parent is unsure which level suits their child, suggest the "Not sure which level?" guide and that they contact the team.
 
 PAGES YOU CAN LINK TO (use exactly this form: [text](#/path))
-Courses: #/courses | Timetables and fees: #/timetables-fees | Create account: #/account/create | Sign in: #/account/sign-in | Contact: #/contact | FAQs: #/faqs | About: #/about | Resources and guides: #/resources | Not sure which level: #/resources/choosing-the-right-level | Student success: #/student-success | Terms: #/terms | Privacy: #/privacy | Safeguarding: #/safeguarding
+Courses: #/courses | Timetables and fees: #/timetables-fees | Create account: #/account/create | Sign in: #/account/sign-in | Contact: #/contact | FAQs: #/faqs | About: #/about | Resources and guides: #/resources | Not sure which level: #/resources/choosing-the-right-level | Student success: #/student-success | Work with us (teachers apply): #/work-with-us | Terms: #/terms | Privacy: #/privacy | Safeguarding: #/safeguarding
 For signed-in parents: Dashboard #/my-mea | My Children #/my-mea/children | Add child #/my-mea/children/add | Find a Course #/my-mea/courses/find | My Courses #/my-mea/courses | Payments #/my-mea/payments | Timetable #/my-mea/timetable | Learning Hub #/my-mea/learning | Homework #/my-mea/homework | Progress #/my-mea/progress | Messages #/my-mea/messages | Notifications #/my-mea/notifications | Settings #/my-mea/settings | Help and Support #/my-mea/support`;
 
 export async function buildKnowledge({ signedIn, role }) {

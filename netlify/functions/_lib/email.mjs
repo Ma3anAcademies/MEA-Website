@@ -8,6 +8,15 @@ const FROM = () => process.env.EMAIL_FROM || "Ma3an Education Academies <onboard
 
 async function send({ to, subject, html }) {
   if (!emailConfigured()) return { skipped: true };
+  // Teacher emails are held back unless admin has switched them on (off by default).
+  try {
+    const list = (Array.isArray(to) ? to : [to]).filter(Boolean);
+    const { teacherEmailsOn } = await import("./email-settings.mjs");
+    if (!(await teacherEmailsOn())) {
+      const { isTeacherEmail } = await import("./teachers.mjs");
+      for (const a of list) if (await isTeacherEmail(a)) { console.log("Teacher email held back (switched off):", subject); return { skipped: true, teacher: true }; }
+    }
+  } catch (e) { console.error("teacher email check failed — not sending", e); return { skipped: true }; }
   try {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",

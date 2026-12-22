@@ -7,12 +7,26 @@ import { createInvoice, markPaid } from "./_lib/invoices.mjs";
 import { listTeachers } from "./_lib/teachers.mjs";
 import { freeLessonEligible, nextLessonDate } from "./_lib/freelesson.mjs";
 import { adminCan } from "./_lib/auth.mjs";
-import { periodTotal } from "./_lib/pricing.mjs";
+import { periodTotal, bookedEndDate } from "./_lib/pricing.mjs";
 import { getPricing } from "./_lib/pricing-settings.mjs";
 import { billedMarks } from "./_lib/billing.mjs";
 import { requestReceived, placeConfirmed, placeReserved, placeDeclined, placeEnded, placeFreed, parentChange } from "./_lib/events.mjs";
 import { logAction } from "./_lib/audit.mjs";
 import { json, err } from "./_lib/http.mjs";
+
+/* Carrying on after a free lesson: the free-lesson place stays "Active" until the next
+   morning's daily job closes it. If the lesson has already happened, close it now so the
+   family's new (paid) request for the same class isn't refused as a duplicate. */
+const ukNowParts = () => { const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date()).map((x) => [x.type, x.value])); return { date: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) }; };
+async function closeTakenFreeLesson(childId, classId) {
+  const e = (await listEnrolments()).find((x) => x.childId === childId && x.classId === classId && x.freeOnly && x.status === "Active");
+  if (!e) return;
+  const cls = await getClass(classId); if (!cls) return;
+  const end = bookedEndDate(e, cls, await getPricing()); if (!end) return;
+  const now = ukNowParts(), day = (cls.days || []).find((d) => d.d === new Date(end + "T12:00:00Z").getUTCDay());
+  const [hh, mm] = String(day ? day.end : "23:59").split(":").map(Number);
+  if (end < now.date || (end === now.date && now.min >= hh * 60 + mm)) await setEnrolmentStatus(e.id, "Completed", { reason: "Free lesson taken", by: "Automatic" });
+}
 
 /** Admin accepting a request (or offering a waitlisted child a place) no longer
     puts the child straight on the roster. Instead it bills the required first
@@ -120,6 +134,7 @@ export default async (req) => {
     if (payload.role !== "parent") return err(403, "Only a parent account can request enrolment.");
     const mine = new Set((await listChildren(payload.id)).map((c) => c.id));
     if (!body.childId || !mine.has(body.childId)) return err(403, "That child does not belong to your account.");
+    await closeTakenFreeLesson(body.childId, body.classId);
     const { enrolment, error } = await requestEnrolment(body.childId, body.classId, body.billingPeriod, opts);
     if (error) return err(400, error);
     await requestReceived(enrolment, origin);

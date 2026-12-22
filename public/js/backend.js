@@ -40,7 +40,7 @@ function mirrorSignedInUser(u) {
   const extra = u.role === 'teacher' ? { subjects: u.subjects || '', levels: u.levels || '', boards: u.boards || '', qual: u.qual || '', bio: u.bio || '', publish: !!u.publish } : {};
   // Moderators sign in as admin, limited to the areas in `perms` (the main admin has no limits).
   if (u.role === 'admin') { extra.mod = !!u.mod; extra.perms = u.mod ? (u.perms || []) : null; }
-  if (u.role === 'teacher') { extra.availability = u.availability || []; extra.hourlyRate = u.hourlyRate; }
+  if (u.role === 'teacher') { extra.availability = u.availability || []; extra.hourlyRate = u.hourlyRate; extra.pwDefault = !!u.pwDefault; }
   if (u.role === 'parent') extra.myDiscounts = u.discounts || [];   // one-off discounts waiting for their next invoice
   if (!local) { local = { id: u.id, role: u.role, name: u.name, email: u.email || '', phone: u.phone || '', verified: true, notify: { email: true, messages: true, reminders: true, announcements: true }, created: todayISO(), live: true, ...extra }; S.users.push(local); }
   else Object.assign(local, { name: u.name, email: u.email || local.email, phone: u.phone || local.phone, live: true, ...extra });

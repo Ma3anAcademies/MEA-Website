@@ -11,6 +11,11 @@ export async function listTeachers() {
   const out = await listJSON(store(), "t:");
   return out;
 }
+/** Is this address a teacher's sign-in email? (Used to hold back teacher emails.) */
+export async function isTeacherEmail(email) {
+  if (!email) return false;
+  return !!(await store().get(`e:${hex(normEmail(email))}`, { type: "json" }).catch(() => null));
+}
 export async function getTeacher(id) { return store().get(`t:${id}`, { type: "json" }).catch(() => null); }
 
 /** Admin creates a teacher account directly (there's no self-service sign-up for staff). */

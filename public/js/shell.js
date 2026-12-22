@@ -13,10 +13,11 @@ const isAct = (path, p) => p === '/' ? path === '/' : (path === p || path.starts
 const NAV = [
   { l: 'Home', p: '/' }, { l: 'About MEA', p: '/about' }, { l: 'Courses & Subjects', p: '/courses', dd: 'courses' },
   { l: 'Timetable', p: '/timetables-fees' }, { l: 'Student Success', p: '/student-success' }, { l: 'Resources', p: '/resources', dd: 'resources' },
-  { l: 'FAQs', p: '/faqs' }, { l: 'Contact Us', p: '/contact' }
+  { l: 'FAQs', p: '/faqs' }, { l: 'Contact Us', p: '/contact', dd: 'contact', also: ['/work-with-us'] }
 ];
 function ddContent(k, mobile) {
   if (k === 'courses') return h`<div class="${mobile ? '' : 'dd-cols'}">${Object.values(SYS).map(s => h`<div><h4>${s.short}</h4>${activeLevels(s.id).map(l => h`<a href="#/courses${qs({ system: s.id, level: l.id })}">${l.name}</a>`)}</div>`)}</div><a href="#/courses${qs({ at: 'course-finder' })}"><strong>Course Finder</strong> – find the right class</a>`;
+  if (k === 'contact') return h`<div><a href="#/contact">Contact us</a><a href="#/work-with-us">Work with us – teachers apply</a></div>`;
   return h`<div>${GUIDE_CATS.map(c => h`<a href="#/resources${qs({ cat: c.id })}">${c.name}</a>`)}</div>`;
 }
 function authButtons(u, mobile) {
@@ -28,7 +29,7 @@ function authButtons(u, mobile) {
   <div class="menu-pop"><div class="who"><strong>${u.name}</strong><div class="small muted">${u.email}</div></div><a href="#${homeFor(u)}">${ic('home')}${label}</a><button data-act="signOut">${ic('log-out')}Sign out</button></div></div>`;
 }
 function headerHTML(path, u) {
-  const cur = n => isAct(path, n.p) ? raw('aria-current="page"') : '';
+  const cur = n => (isAct(path, n.p) || (n.also || []).some(x => isAct(path, x))) ? raw('aria-current="page"') : '';
   const item = n => n.dd
     ? h`<li class="has-dd"><a class="nl" href="#${n.p}" ${cur(n)}>${n.l}</a><button class="dd-btn" data-act="toggleDD" aria-expanded="false" aria-label="Open ${n.l} menu">${ic('chevron-down')}</button><div class="dd">${ddContent(n.dd)}</div></li>`
     : h`<li><a class="nl" href="#${n.p}" ${cur(n)}>${n.l}</a></li>`;
@@ -50,7 +51,7 @@ function footerHTML() {
   return h`<footer class="ftr"><div class="wrap cols">
   <div><a class="logo" href="#/"><img src="${IMG.logo_nav}" alt="Ma3an Education Academies"></a><p class="desc">High-quality online tuition and academic support for Primary to A-Level across the UK. Together, we learn, grow and succeed.</p>
     ${soc.length ? h`<div class="socials">${soc.map(([k, v]) => h`<a href="${v}" target="_blank" rel="noopener noreferrer" aria-label="MEA on ${cap(k)}">${ic(k)}</a>`)}</div>` : ''}</div>
-  <div><h4>Explore</h4><ul><li><a href="#/about">About MEA</a></li><li><a href="#/courses">Courses &amp; Subjects</a></li><li><a href="#/timetables-fees">Timetable</a></li><li><a href="#/student-success">Student Success</a></li></ul></div>
+  <div><h4>Explore</h4><ul><li><a href="#/about">About MEA</a></li><li><a href="#/courses">Courses &amp; Subjects</a></li><li><a href="#/timetables-fees">Timetable</a></li><li><a href="#/student-success">Student Success</a></li><li><a href="#/work-with-us">Work with us</a></li></ul></div>
   <div><h4>Parents</h4><ul><li><a href="#/resources">Resources</a></li><li><a href="#/faqs">FAQs</a></li><li><a href="#/account/create">Create Account</a></li><li><a href="#/account/sign-in">Sign In</a></li></ul></div>
   <div><h4>Contact &amp; legal</h4>
     <div class="cline">${ic('phone')}<a href="tel:${SITE.phoneHref}">${SITE.phone}</a></div><div class="cline">${ic('mail')}<a href="mailto:${SITE.email}">${SITE.email}</a></div>
@@ -66,10 +67,10 @@ function shellPublic(out, u, path) {
 /* ---------- parent portal ---------- */
 const PNAV = [['/my-mea', 'Dashboard', 'home'], ['/my-mea/children', 'My Children', 'users'], ['/my-mea/courses', 'My Courses', 'book-open'], ['/my-mea/timetable', 'Timetable', 'calendar'], ['/my-mea/learning', 'Learning Hub', 'folder'], ['/my-mea/homework', 'Homework', 'pencil'], ['/my-mea/progress', 'Progress', 'bar-chart'], ['/my-mea/payments', 'Payments', 'credit-card'], ['/my-mea/messages', 'Messages', 'message-square'], ['/my-mea/settings', 'Account Settings', 'settings']];
 const TNAV = [['/teacher', 'Dashboard', 'home'], ['/teacher/classes', 'My Classes', 'calendar'], ['/teacher/timetable', 'Timetable', 'clock'], ['/teacher/students', 'Students', 'users'], ['/teacher/resources', 'Teaching Resources', 'folder'], ['/teacher/assignments', 'Assignments', 'clipboard-list'], ['/teacher/attendance', 'Attendance', 'check-square'], ['/teacher/messages', 'Messages', 'message-square'], ['/teacher/announcements', 'Announcements', 'megaphone'], ['/teacher/settings', 'Profile & Settings', 'settings']];
-const ANAV = [['/admin', 'Dashboard', 'home'], ['/admin/enrolments', 'Enrolments', 'check-square'], ['/admin/classes', 'Classes', 'calendar'], ['/admin/courses', 'Courses', 'book-open'], ['/admin/teachers', 'Teachers', 'graduation-cap'], ['/admin/families', 'Parents & Children', 'users'], ['/admin/invoices', 'Invoices & Payments', 'credit-card'], ['/admin/resources', 'Learning Resources', 'folder'], ['/admin/announcements', 'Announcements', 'megaphone'], ['/admin/content', 'Content', 'file-text'], ['/admin/support', 'Support Queue', 'headset'], ['/admin/reports', 'Reports', 'bar-chart'], ['/admin/setup', 'Settings', 'settings'], ['/admin/moderators', 'Moderators', 'shield-check']];
+const ANAV = [['/admin', 'Dashboard', 'home'], ['/admin/enrolments', 'Enrolments', 'check-square'], ['/admin/classes', 'Classes', 'calendar'], ['/admin/courses', 'Courses', 'book-open'], ['/admin/teachers', 'Teachers', 'graduation-cap'], ['/admin/applications', 'Job applications', 'briefcase'], ['/admin/families', 'Parents & Children', 'users'], ['/admin/invoices', 'Invoices & Payments', 'credit-card'], ['/admin/resources', 'Learning Resources', 'folder'], ['/admin/announcements', 'Announcements', 'megaphone'], ['/admin/content', 'Content', 'file-text'], ['/admin/support', 'Support Queue', 'headset'], ['/admin/reports', 'Reports', 'bar-chart'], ['/admin/setup', 'Settings', 'settings'], ['/admin/moderators', 'Moderators', 'shield-check']];
 /* Moderator accounts only see the admin areas they've been given. 'owner' = the main admin only. */
 const ADMIN_PERM_LABELS = { enrolments: 'Enrolments & one-to-one requests', classes: 'Classes & lesson settings', courses: 'Courses & prices', teachers: 'Teachers', wages: 'Teacher wages', families: 'Parents & children (incl. deleting)', invoices: 'Invoices & payments', resources: 'Learning resources', announcements: 'Announcements', content: 'Website content (FAQs, testimonials)', support: 'Support queue & parent messages', reports: 'Reports & export', setup: 'Settings: website details, discounts, emails' };
-const ANAV_PERM = { '/admin/enrolments': 'enrolments', '/admin/classes': 'classes', '/admin/courses': 'courses', '/admin/teachers': ['teachers', 'wages'], '/admin/families': 'families', '/admin/invoices': 'invoices', '/admin/resources': 'resources', '/admin/announcements': 'announcements', '/admin/content': 'content', '/admin/support': 'support', '/admin/reports': 'reports', '/admin/setup': 'setup', '/admin/moderators': 'owner', '/admin/message-new': 'support' };
+const ANAV_PERM = { '/admin/enrolments': 'enrolments', '/admin/classes': 'classes', '/admin/courses': 'courses', '/admin/teachers': ['teachers', 'wages'], '/admin/applications': 'teachers', '/admin/families': 'families', '/admin/invoices': 'invoices', '/admin/resources': 'resources', '/admin/announcements': 'announcements', '/admin/content': 'content', '/admin/support': 'support', '/admin/reports': 'reports', '/admin/setup': 'setup', '/admin/moderators': 'owner', '/admin/message-new': 'support' };
 function canAdmin(perm) {
   const u = me(); if (!u || u.role !== 'admin') return false;
   if (perm === 'owner') return !u.mod;
@@ -99,7 +100,7 @@ function shellApp(out, u, path, kind) {
   const tag = kind === 'parent' ? 'My MEA' : kind === 'teacher' ? 'Teacher Portal' : 'Admin Portal';
   const badges = {};
   if (kind === 'parent') { const m = unreadThreads(u); if (m) badges['/my-mea/messages'] = m; }
-  if (kind === 'admin') { const p = S.enrolments.filter(e => ['Pending Confirmation', 'Waitlisted'].includes(e.status) && e.status === 'Pending Confirmation').length; if (p) badges['/admin/enrolments'] = p; const q = S.enquiries.filter(e => e.status === 'New').length; if (q) badges['/admin/support'] = q; }
+  if (kind === 'admin') { const p = S.enrolments.filter(e => ['Pending Confirmation', 'Waitlisted'].includes(e.status) && e.status === 'Pending Confirmation').length; if (p) badges['/admin/enrolments'] = p; const q = S.enquiries.filter(e => e.status === 'New').length; if (q) badges['/admin/support'] = q; const ja = UI.jobApps ? UI.jobApps.applications.filter(x => x.status === 'New').length : 0; if (ja) badges['/admin/applications'] = ja; }
   return h`<a class="skip" href="#main" data-act="skipMain">Skip to main content</a><div class="app ${kind !== 'parent' ? 'staff' : ''}">${sidebar(nav, path, u, tag, badges)}<div class="main">${topbar(out, u, kind)}<main class="content" id="main" tabindex="-1">${out.body}</main>
   <div class="pfoot"><span>© ${new Date().getFullYear()} ${SITE.name} (MEA). All rights reserved.</span><span><a href="#/privacy">Privacy Policy</a> &nbsp;|&nbsp; <a href="#/terms">Terms &amp; Conditions</a> &nbsp;|&nbsp; <a href="#/safeguarding">Safeguarding</a></span></div></div></div>`;
 }
