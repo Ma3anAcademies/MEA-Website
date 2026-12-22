@@ -346,3 +346,63 @@ Forms.setpwReal = async (f, v) => {
   await mirrorChildrenFromServer(user.id); await syncCatalog(user); await mirrorEnrolments(user); await mirrorEnquiries(user); await mirrorAllMyHomework(user.id); await mirrorMyInvoices();
   toast(f.dataset.welcome ? `Welcome, ${user.name.split(' ')[0]}! Your account is set up.` : 'Password updated.'); signInUser(user);
 };
+
+/* ---------------- Work with us (teachers apply) ----------------
+   The page name isn't final: change the title/links here. Applications go to
+   Admin → Job applications (netlify/functions/applications.mjs). */
+const JOB_LEVELS = () => [...new Set(Object.values(SYS).flatMap(s => s.levels.map(l => l.name)))];
+R('/work-with-us', (p, q, u) => {
+  const sent = UI.jobSent;
+  const why = [['monitor', 'Teach from home', 'All MEA lessons are live and online, so there is no travel. You teach from your own computer.', 'blue'],
+    ['users', 'Small groups and one-to-one', 'Teach small-group classes at fixed weekly times, and one-to-one lessons matched to your availability.', 'pink'],
+    ['globe', 'Across the UK curricula', 'Primary to A-Level for England, Wales and Northern Ireland, and Primary to Advanced Higher in Scotland.', 'green'],
+    ['calendar', 'Everything in one place', 'Your Teacher Portal has your timetable, class lists, attendance, resources, homework and messages.', 'purple']];
+  return {
+    title: 'Work with us', body: h`${banner({ title: 'Teach with MEA', sub: 'We’re looking for friendly, knowledgeable teachers to teach live online lessons to students across the UK.', actions: h`<a class="btn btn-pink" href="#/work-with-us${qs({ at: 'apply' })}">${ic('send')}Apply now</a>` })}
+    <section class="sec" style="padding-top:8px"><div class="wrap">
+      <div class="grid g4" style="margin-bottom:30px">${why.map(([i, t, d, c]) => h`<div class="card"><span class="ico c-${c}">${ic(i)}</span><h3 style="margin-top:12px">${t}</h3><p class="small muted mb0">${d}</p></div>`)}</div>
+      <div class="two-col contact-cols"><div class="stack">
+        <div class="card"><h3>Who we’re looking for</h3><ul class="small" style="padding-left:18px;margin:0;list-style:disc"><li>Experience teaching or tutoring the UK curriculum (for example KS3, GCSE, A-Level or SQA courses).</li><li>Good subject knowledge and clear, patient explanations.</li><li>A computer with a camera and microphone, and a reliable internet connection.</li></ul></div>
+        <div class="card"><h3>How it works</h3><ol class="small" style="padding-left:18px;margin:0;list-style:decimal"><li>Fill in the form, with your CV if you have one.</li><li>Our team reads every application.</li><li>If your subjects and availability match what we need, we’ll contact you about next steps.</li></ol></div>
+        <div class="card"><h3>Questions?</h3><p class="small muted">Email <a href="mailto:${SITE.email}">${SITE.email}</a> or use the <a href="#/contact">contact page</a>.</p></div></div>
+      <div class="card" id="apply">${sent ? h`<div class="center" style="padding:20px 0"><div class="ico c-green lg" style="margin:0 auto 14px">${ic('check-circle')}</div><h2>Thank you for applying</h2><p class="muted">Your reference is <strong>${sent.ref}</strong>. Our team will read your application and contact you if it’s a good match.</p><button type="button" class="btn btn-outline" data-act="jobAgain">Send another application</button></div>` : h`
+        <h2 style="font-size:1.4rem">Apply to teach</h2><p class="form-note">Fields marked * are required.</p>
+        <form data-form="jobApply" novalidate><div class="form-grid">
+          ${fld({ name: 'name', label: 'Full name', req: 1, auto: 'name' })}${fld({ name: 'email', label: 'Email address', type: 'email', req: 1, auto: 'email' })}
+          ${fld({ name: 'phone', label: 'Phone / WhatsApp', auto: 'tel' })}${fld({ name: 'location', label: 'Where are you based?', ph: 'e.g. Glasgow, UK' })}
+          ${checkGroup({ name: 'subjects', label: 'Subjects you can teach *', options: SUBJECTS.map(s => s.name) })}
+          ${fld({ name: 'otherSubjects', label: 'Other subjects', full: 1, ph: 'Anything not listed above' })}
+          ${checkGroup({ name: 'levels', label: 'Levels you can teach *', options: JOB_LEVELS() })}
+          ${fld({ name: 'experience', label: 'Your teaching experience', type: 'textarea', req: 1, full: 1, rows: 4, ph: 'Where and what you have taught, for how long, and with which exam boards.' })}
+          ${fld({ name: 'qualifications', label: 'Qualifications', type: 'textarea', full: 1, rows: 2, ph: 'e.g. BSc Chemistry, PGCE' })}
+          ${fld({ name: 'availability', label: 'When are you available to teach?', type: 'textarea', full: 1, rows: 2, ph: 'e.g. weekday evenings after 5pm, Sunday mornings' })}
+          ${fld({ name: 'rightToWork', label: 'Do you have the right to work in the UK?', type: 'select', ph: 'Choose', options: ['Yes', 'No', 'I live outside the UK'] })}
+          ${fld({ name: 'dbs', label: 'Do you have a DBS or PVG check?', type: 'select', ph: 'Choose', options: ['Yes, enhanced DBS', 'Yes, PVG (Scotland)', 'Yes, another check', 'No'] })}
+          ${fld({ name: 'cv', label: 'CV (optional)', type: 'file', full: 1, attrs: 'accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"', hint: 'PDF or Word document, up to 3 MB.' })}
+          ${fld({ name: 'heard', label: 'How did you hear about us?', full: 1 })}
+          <div class="field" style="position:absolute;left:-9999px" aria-hidden="true"><label for="f_website">Website</label><input id="f_website" name="website" tabindex="-1" autocomplete="off"></div>
+          <div class="full">${chk('consent', h`I agree that MEA can store my application and contact me about it (see the <a href="#/privacy" target="_blank">Privacy Policy</a>).`)}</div></div>
+          <button class="btn btn-pink" type="submit" style="margin-top:12px">${ic('send')}Send application</button></form>`}</div></div></div></section>`,
+    after() { if (q.at === 'apply') { const a = document.getElementById('apply'); if (a) a.scrollIntoView({ block: 'start' }); } }
+  };
+});
+Actions.jobAgain = () => { UI.jobSent = null; render(); };
+const fileToDataURL = file => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); });
+Forms.jobApply = async (f, v) => {
+  const subjects = checkedVals(f, 'subjects'), levels = checkedVals(f, 'levels'), e = {};
+  if (!v.name || v.name.trim().length < 2) e.name = 'Enter your full name.'; if (!isEmail(v.email || '')) e.email = 'Enter a valid email address, for example name@example.com.';
+  if (!(v.experience || '').trim() || v.experience.trim().length < 20) e.experience = 'Tell us a little about your teaching experience.';
+  const cv = f.elements.cv && f.elements.cv.files && f.elements.cv.files[0] ? f.elements.cv.files[0] : null;
+  if (cv && !/\.(pdf|docx?)$/i.test(cv.name)) e.cv = 'Upload your CV as a PDF or Word document.'; else if (cv && cv.size > 3 * 1024 * 1024) e.cv = 'Your CV must be 3 MB or smaller.';
+  if (!v.consent) e.consent = 'Please agree so we can store your application.';
+  if (!showErrors(f, e)) return;
+  if (!subjects && !(v.otherSubjects || '').trim()) { toast('Choose at least one subject you can teach.'); return; }
+  if (!levels) { toast('Choose at least one level you can teach.'); return; }
+  if (!LIVE_BACKEND) { toast('Applications can only be sent on the live site.'); return; }
+  const btnEl = f.querySelector('button[type=submit]'); if (btnEl) btnEl.disabled = true;
+  const type = cv ? (cv.type || ({ pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })[cv.name.split('.').pop().toLowerCase()]) : '';
+  const r = await api('applications', { method: 'POST', body: { name: v.name, email: v.email, phone: v.phone, location: v.location, subjects: subjects.split(', ').filter(Boolean), otherSubjects: v.otherSubjects, levels: levels.split(', ').filter(Boolean), experience: v.experience, qualifications: v.qualifications, availability: v.availability, rightToWork: v.rightToWork, dbs: v.dbs, heard: v.heard, website: v.website, consent: !!v.consent, cv: cv ? { name: cv.name, type, data: await fileToDataURL(cv) } : null } });
+  if (btnEl) btnEl.disabled = false;
+  if (!r.ok) { if (r.data && r.data.field && f.elements[r.data.field]) showErrors(f, { [r.data.field]: r.data.error }); else toast((r.data && r.data.error) || 'Could not send — please try again.'); return; }
+  UI.jobSent = { ref: r.data.ref }; render(); const a = document.getElementById('apply'); if (a) a.scrollIntoView({ block: 'start' });
+};

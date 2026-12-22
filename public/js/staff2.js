@@ -10,7 +10,7 @@ const searchBox = (id, val, on, ph) => h`<div class="field" style="min-width:260
 /* ---- dashboard ---- */
 /* Keeps the admin dashboard current: it fetches the latest requests, invoices and
    enquiries when opened, and again every 90 seconds while it's open. */
-async function refreshAdminData(u) { await syncCatalog(u); await Promise.all([mirrorEnrolments(u), mirrorEnquiries(u), canAdmin('invoices') ? mirrorAllInvoices(u) : null, mirrorDirectory(u)]); }
+async function refreshAdminData(u) { await syncCatalog(u); await Promise.all([mirrorEnrolments(u), mirrorEnquiries(u), canAdmin('invoices') ? mirrorAllInvoices(u) : null, mirrorDirectory(u), canAdmin('teachers') ? loadJobApps() : null]); }
 let adminPoll = 0;
 R('/admin', (p, q, u) => {
   const active = new Set(S.enrolments.filter(e => e.status === 'Active').map(e => e.childId)), pend = S.enrolments.filter(e => e.status === 'Pending Confirmation'), wl = S.enrolments.filter(e => e.status === 'Waitlisted');
@@ -464,7 +464,7 @@ Actions.o2oGridSave = async () => { const slots = UI.o2oDraft || SITE.o2oSlots |
 function courseForm(c) {
   const x = c || { title: '', sys: 'eng', level: 'gcse', subject: 'maths', board: '', tier: '', fee: 150, desc: '', active: true };
   return h`<form data-form="courseForm" data-id="${c ? c.id : ''}" novalidate><div class="form-grid">${fld({ name: 'title', label: 'Course title', req: 1, value: x.title, full: 1 })}
-    ${c ? '' : h`${fld({ name: 'sys', label: 'Education system', type: 'select', value: x.sys, options: Object.values(SYS).map(s => [s.id, s.short]) })}${fld({ name: 'level', label: 'Level', type: 'select', value: x.level, options: Object.values(SYS).flatMap(s => s.levels.map(l => [l.id, `${l.name} (${s.id === 'sco' ? 'Scotland' : 'England/Wales/NI'})`])) })}${fld({ name: 'subject', label: 'Subject', type: 'select', value: x.subject, options: SUBJECTS.map(s => [s.id, s.name]) })}${fld({ name: 'board', label: 'Exam board', value: x.board, hint: 'Leave blank if not applicable.' })}`}
+    ${c ? '' : h`${fld({ name: 'sys', label: 'Education system', type: 'select', value: x.sys, options: Object.values(SYS).map(s => [s.id, s.short]) })}${fld({ name: 'level', label: 'Level', type: 'select', value: x.level, options: Object.values(SYS).flatMap(s => s.levels.map(l => [l.id, `${l.name} (${s.id === 'sco' ? 'Scotland' : 'England/Wales/NI'})`])) })}${fld({ name: 'subject', label: 'Subject', type: 'select', value: x.subject, options: SUBJECTS.map(s => [s.id, s.name]) })}`}${fld({ name: 'board', label: 'Exam board', value: x.board, hint: 'e.g. AQA, Edexcel, OCR, SQA. Leave blank if not applicable.' })}
     ${fld({ name: 'active', label: 'Visibility', type: 'select', value: x.active ? '1' : '0', options: [['1', 'Active (public)'], ['0', 'Hidden']] })}${fld({ name: 'desc', label: 'Public description', type: 'textarea', rows: 3, value: x.desc, full: 1 })}</div>
     <div class="row" style="margin-top:16px;justify-content:flex-end"><button type="button" class="btn btn-outline" data-act="closeModal">Cancel</button><button class="btn btn-primary" type="submit">Save course</button></div></form>`;
 }
@@ -483,7 +483,7 @@ function missingPriceLevels() {
   return used.filter(l => !lp[l] || lp[l].group == null || lp[l].one2one == null).map(levelName);
 }
 R('/admin/courses', (p, q, u) => adminPage('Courses', 'book-open', 'The course catalogue: what MEA offers', h`${missingPriceLevels().length ? h`<div class="alert alert-warn" style="margin-bottom:16px">${ic('alert-triangle')}<span><strong>Prices not set for:</strong> ${missingPriceLevels().join(', ')}. Families are shown the course's default fee for these (one-to-one at double) until you save a price below.</span></div>` : ''}${levelPricesPanel()}<div class="toolbar"><div class="grow"></div><button class="btn btn-pink" data-act="coNew">${ic('plus')}New course</button></div>
-  ${tableHTML(['Course', 'System', 'Level', 'Fee', 'Visibility', ''], S.courses.map(c => h`<tr>${td('Course', h`<strong>${c.title}</strong>`)}${td('System', SYS[c.sys].short)}${td('Level', levelName(c.level))}${td('Fee', money(levelPrice(c.level, 'group')) + ' / lesson')}${td('Visibility', chip(c.active ? 'Active' : 'Hidden', c.active ? 'chip-green' : 'chip-grey'))}${td('', h`<button class="btn btn-outline btn-sm" data-act="coEdit" data-id="${c.id}">Edit</button>`, 'act')}</tr>`))}
+  ${tableHTML(['Course', 'System', 'Level', 'Fee', 'Visibility', ''], S.courses.map(c => h`<tr>${td('Course', h`<strong>${c.title}</strong>${c.board ? h`<br><span class="small muted">${c.board}</span>` : ''}`)}${td('System', SYS[c.sys].short)}${td('Level', levelName(c.level))}${td('Fee', money(levelPrice(c.level, 'group')) + ' / lesson')}${td('Visibility', chip(c.active ? 'Active' : 'Hidden', c.active ? 'chip-green' : 'chip-grey'))}${td('', h`<button class="btn btn-outline btn-sm" data-act="coEdit" data-id="${c.id}">Edit</button>`, 'act')}</tr>`))}
   <section class="panel" style="margin-top:22px"><h2><span class="l">${ic('settings')}Levels and subjects offered</span></h2><p class="muted">Switch off anything MEA is not currently teaching. It disappears from the public site and Course Finder.</p><div class="grid g2"><div>${Object.values(SYS).map(s => h`<h3 style="font-size:1rem">${s.short}</h3>${s.levels.map(l => h`<label class="check" style="padding:6px 0"><input type="checkbox" data-on="toggleOff" data-kind="levels" data-id="${l.id}" ${isOff('levels', l.id) ? '' : raw('checked')}><span>${l.name}</span></label>`)}`)}</div><div><h3 style="font-size:1rem">Subjects</h3>${SUBJECTS.map(s => h`<label class="check" style="padding:6px 0"><input type="checkbox" data-on="toggleOff" data-kind="subjects" data-id="${s.id}" ${isOff('subjects', s.id) ? '' : raw('checked')}><span>${s.name}</span></label>`)}</div></div></section>`), AR);
 Changes.toggleOff = async el => { const off = { levels: [...S.off.levels], subjects: [...S.off.subjects] }, a = off[el.dataset.kind], id = el.dataset.id, i = a.indexOf(id); if (el.checked && i >= 0) a.splice(i, 1); if (!el.checked && i < 0) a.push(id); await saveSitePart({ off }, 'Saved. The public site has been updated for everyone.'); };
 Actions.coNew = () => openModal({ title: 'New course', body: courseForm(null) });
@@ -491,7 +491,7 @@ Actions.coEdit = t => openModal({ title: 'Edit course', body: courseForm(courseB
 Forms.courseForm = async (f, v) => {
   const e = {}; if (!v.title) e.title = 'Enter a course title.'; if (!showErrors(f, e)) return;
   if (f.dataset.id) {
-    const patch = { title: v.title, desc: v.desc, active: v.active === '1' };
+    const patch = { title: v.title, desc: v.desc, board: String(v.board || '').trim(), active: v.active === '1' };
     if (LIVE_BACKEND) { const r = await api('courses', { method: 'PATCH', body: { id: f.dataset.id, ...patch } }); if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return; } }
     Object.assign(courseById(f.dataset.id), patch);
   } else {
@@ -1060,9 +1060,10 @@ Actions.recheckBackend = async () => { toast('Checking…'); await detectBackend
 /* Settings (was "Setup & Integrations"): website details, discounts, which emails parents
    get, notifications and daily tasks, the moderator's own password, and system status
    (connections that are already done stay out of the way). */
-const SETTINGS_TABS = [['site', 'Website'], ['discounts', 'Discounts'], ['emails', 'Emails to parents'], ['tasks', 'Notifications & daily tasks'], ['system', 'System']];
+const SETTINGS_TABS = [['site', 'Website'], ['discounts', 'Discounts'], ['emails', 'Emails'], ['tasks', 'Notifications & daily tasks'], ['system', 'System']];
 R('/admin/setup', (p, q, u) => {
-  const tab = SETTINGS_TABS.some(t => t[0] === q.tab) ? q.tab : 'site';
+  const tabs = SETTINGS_TABS.concat(u.mod ? [] : [['import', 'Import timetable']]);
+  const tab = tabs.some(t => t[0] === q.tab) ? q.tab : 'site';
   const ok = LIVE_BACKEND;
   const statusCard = ok
     ? h`<div class="alert alert-ok">${ic('check-circle')}<span><strong>Connected.</strong> Accounts, the catalogue, enrolments, homework, messages, resources, attendance, assessments and the contact form are all real and shared — this is running on Netlify's own Functions and Blobs storage.</span></div>`
@@ -1087,6 +1088,7 @@ R('/admin/setup', (p, q, u) => {
     </div><button class="btn btn-primary" type="submit" style="margin-top:16px">Save site details</button></form></section>`;
   else if (tab === 'discounts') body = discountsSettings();
   else if (tab === 'emails') body = parentEmailsSettings();
+  else if (tab === 'import') body = importTimetablePanel();
   else if (tab === 'tasks') body = h`${pushPanel('admin')}
   <section class="panel" style="margin-bottom:20px"><h2><span class="l">${ic('clock')}Daily tasks</span></h2><p class="muted">Every morning the site sends lesson reminders for the next day, chases unpaid invoices, takes families off classes once their leaving date has passed, and (if switched on) creates the monthly invoices and releases unpaid held places. ${UI.lastDaily ? h`Last run: <strong>${UI.lastDaily.date}</strong> — ${plural(UI.lastDaily.reminders || 0, 'reminder')}, ${plural(UI.lastDaily.invoiceReminders || 0, 'invoice reminder')}, ${plural(UI.lastDaily.left || 0, 'family', 'families')} left a class.` : ''}</p>${LIVE_BACKEND ? h`<button class="btn btn-outline" data-act="runDaily">${ic('refresh')}Run them now</button>` : ''}</section>`;
   else body = h`${allGood ? h`<div class="alert alert-ok">${ic('check-circle')}<span><strong>Everything is connected:</strong> the backend, email sending and Stripe payments are all working.</span></div>` : h`${statusCard}${emailCard}${paymentsCard}`}
@@ -1125,7 +1127,7 @@ R('/admin/setup', (p, q, u) => {
 
   </div>
   </div></details>`;
-  const page = adminPage('Settings', 'settings', 'Website details, discounts, emails, notifications and system status', h`<div class="tabs" role="navigation" aria-label="Settings sections">${SETTINGS_TABS.map(([id, l]) => h`<a href="#/admin/setup${id === 'site' ? '' : qs({ tab: id })}" ${tab === id ? raw('aria-current="page"') : ''}>${l}</a>`)}</div>${body}`);
+  const page = adminPage('Settings', 'settings', 'Website details, discounts, emails, notifications and system status', h`<div class="tabs" role="navigation" aria-label="Settings sections">${tabs.map(([id, l]) => h`<a href="#/admin/setup${id === 'site' ? '' : qs({ tab: id })}" ${tab === id ? raw('aria-current="page"') : ''}>${l}</a>`)}</div>${body}`);
   page.after = () => {
     if (!LIVE_BACKEND) return;
     if (tab === 'system' && !UI.storageSettings) liveRefresh(loadStorageSettings());
@@ -1137,6 +1139,56 @@ R('/admin/setup', (p, q, u) => {
 R('/admin/settings', () => ({ redirect: '/admin/setup' }), AR);
 /* Every admin/moderator: their own password and phone notifications (no permission needed). */
 R('/admin/account', (p, q, u) => { const page = adminPage('My account', 'user', u.mod ? 'Your moderator login' : 'The main admin login', h`${myAdminAccount(u)}<div style="margin-top:18px">${pushPanel('admin')}</div>`); page.after = () => { if (LIVE_BACKEND) liveRefresh(refreshPushState()); }; return page; }, AR);
+/* ---- Import timetable (main admin only): replaces every teacher, course and class with
+   those in an import file. No teacher is emailed: the server switches emails to teachers
+   off first and writes the records without any notifications. ---- */
+function importTimetablePanel() {
+  if (!LIVE_BACKEND) return h`<p class="muted">Available on the live site.</p>`;
+  const I = UI.imp || {}, pv = I.preview;
+  const n = (x, w, w2) => plural(x, w, w2);
+  return h`<section class="panel" style="max-width:820px"><h2><span class="l">${ic('upload')}Import teachers and timetable</span></h2>
+    <p class="muted">Choose the import file (<code>.json</code>). You'll see what will change before anything happens.</p>
+    <div class="alert alert-warn" style="margin:12px 0">${ic('alert-triangle')}<span><strong>This replaces everything.</strong> Every current teacher account, course, class and enrolment is removed, then the ones in the file are created.</span></div>
+    <div class="alert alert-ok" style="margin:12px 0">${ic('mail')}<span><strong>No teacher gets an email.</strong> Emails to teachers are switched off before anything is created (Settings → Emails), and stay off until you switch them on.</span></div>
+    <label class="field"><span class="lbl">Import file</span><input class="inp" type="file" accept=".json,application/json" data-on="impFile"></label>
+    ${I.problems ? h`<div class="alert alert-err" style="margin-top:12px">${ic('alert-triangle')}<span><strong>The file can't be used:</strong><br>${I.problems.map(p => h`${p}<br>`)}</span></div>` : ''}
+    ${pv ? h`<div class="panel" style="margin-top:14px;background:var(--bg-soft)"><h3 class="h3s">What will happen</h3>
+      <p><strong>Removed:</strong> ${n(pv.remove.teachers, 'teacher account')}, ${n(pv.remove.courses, 'course')}, ${n(pv.remove.classes, 'class', 'classes')}, ${n(pv.remove.enrolments, 'enrolment')}.</p>
+      <p><strong>Created:</strong> ${n(pv.create.teachers, 'teacher account')}, ${n(pv.create.courses, 'course')}, ${n(pv.create.classes, 'class', 'classes')} — running ${fmtDate(pv.startDate)} to ${fmtDate(pv.endDate)}.</p>
+      <p class="small muted mb0">Teachers: ${I.data.teachers.map(t => t.name).join(', ')}.</p></div>
+      ${I.done ? h`<div class="alert alert-ok" style="margin-top:14px">${ic('check-circle')}<span><strong>Done.</strong> ${I.done}</span></div>` : h`<form data-form="impRun" novalidate style="margin-top:14px"><div class="form-grid">
+        ${fld({ name: 'password', label: 'Starting password for every teacher', type: 'text', req: 1, auto: 'off', hint: 'At least 8 characters, including a number. Teachers are asked to change it when they first sign in.' })}
+        ${fld({ name: 'confirm', label: 'Type REPLACE to confirm', req: 1, auto: 'off' })}</div>
+        ${I.progress ? h`<p class="small" style="margin-top:10px"><strong>${I.progress}</strong></p>` : ''}
+        <button class="btn btn-danger" type="submit" style="margin-top:14px" ${I.busy ? raw('disabled') : ''}>${ic('upload')}Replace teachers and timetable</button></form>`}` : ''}</section>`;
+}
+Changes.impFile = async el => {
+  const f = el.files && el.files[0]; if (!f) return;
+  let data; try { data = JSON.parse(await f.text()); } catch { UI.imp = { problems: ['That file isn\'t a valid import file.'] }; render({ keepScroll: true }); return; }
+  // Courses get the same standard description, audience, topics and "what students need"
+  // as the built-in catalogue, unless the file gives its own.
+  if (data && Array.isArray(data.courses)) data.courses = data.courses.map(c => { try { const g = courseFromRow({ k: c.key, title: c.title, sys: c.sys, lv: c.level, sub: c.subject, board: c.board || '', tier: '', fee: 0 }); return { desc: g.desc, audience: g.audience, topics: g.topics, needs: g.needs, ...c }; } catch { return c; } });
+  const r = await api('admin-import', { method: 'POST', body: { step: 'preview', data } });
+  UI.imp = r.ok ? { data, preview: r.data } : { problems: (r.data && r.data.problems) || [(r.data && r.data.error) || 'Could not read the file.'] };
+  render({ keepScroll: true });
+};
+Forms.impRun = async (f, v) => {
+  const I = UI.imp; if (!I || !I.data || I.busy) return;
+  const e = {}; if (v.password.length < 8 || !/\d/.test(v.password)) e.password = 'Use at least 8 characters, including a number.'; if (v.confirm.trim() !== 'REPLACE') e.confirm = 'Type REPLACE (in capitals) to confirm.';
+  if (!showErrors(f, e)) return;
+  I.busy = true;
+  I.res = I.res || {};
+  const step = async (name, label, extra) => { if (I.res[name]) return I.res[name]; I.progress = label; render({ keepScroll: true }); const r = await api('admin-import', { method: 'POST', body: { step: name, data: I.data, ...extra } }); if (!r.ok) throw new Error(((r.data && r.data.problems) || []).concat((r.data && r.data.error) || 'Something went wrong.').join(' ')); I.res[name] = r.data; return r.data; };
+  try {
+    const w = await step('wipe', 'Step 1 of 3: removing the old teachers, courses and classes…', { confirm: 'REPLACE' });
+    const t = await step('teachers', 'Step 2 of 3: creating teacher accounts (no emails)…', { password: v.password });
+    const c = await step('catalogue', 'Step 3 of 3: creating courses and classes…');
+    I.done = `Removed ${plural(w.removed.teachers, 'teacher')}, ${plural(w.removed.courses, 'course')} and ${plural(w.removed.classes, 'class', 'classes')}. Created ${plural(t.created, 'teacher account')}, ${plural(c.courses, 'course')} and ${plural(c.classes, 'class', 'classes')}.${t.failed && t.failed.length ? ' Not created: ' + t.failed.join('; ') : ''} No emails were sent to teachers.`;
+    I.progress = '';
+    await refreshAdminData(me());
+  } catch (err) { I.progress = 'Stopped: ' + err.message + ' You can press the button again — finished steps are skipped.'; }
+  I.busy = false; render({ keepScroll: true });
+};
 function discountsSettings() {
   return h`<section class="panel" style="max-width:760px"><h2><span class="l">${ic('sparkles')}Discounts</span></h2>
     <form data-form="discountSettings" novalidate>
@@ -1159,7 +1211,9 @@ function parentEmailsSettings() {
   if (!LIVE_BACKEND) return h`<p class="muted">Available on the live site.</p>`;
   if (!d) return h`<p class="muted">Loading…</p>`;
   const groups = [...new Set(d.kinds.map(k => k.group))];
-  return h`<section class="panel" style="max-width:760px"><h2><span class="l">${ic('mail')}Which emails parents get</span></h2><p class="muted">Switch off any you don't want sent. Parents still see each update in My MEA (and as a phone notification if they have the app); only the email is skipped. Account emails — confirming an email address, password resets and set-up links — are always sent.</p>
+  return h`<section class="panel" style="max-width:760px"><h2><span class="l">${ic('mail')}Emails to teachers</span></h2><p class="muted">While this is off, <strong>no email of any kind</strong> is sent to a teacher's address — new classes, new students, cancellations, messages or password resets. Teachers still see everything in their Teacher Portal.</p>
+    <label class="toggle"><span><strong>Send emails to teachers</strong><br><span class="small muted">${d.teacherEmails ? 'On — teachers get emails.' : 'Off — teachers get no emails.'}</span></span><span class="sw"><input type="checkbox" data-on="teacherEmails" ${d.teacherEmails ? raw('checked') : ''}><span></span></span></label></section>
+  <section class="panel" style="max-width:760px"><h2><span class="l">${ic('mail')}Which emails parents get</span></h2><p class="muted">Switch off any you don't want sent. Parents still see each update in My MEA (and as a phone notification if they have the app); only the email is skipped. Account emails — confirming an email address, password resets and set-up links — are always sent.</p>
     ${groups.map(g => h`<h3 class="h3s" style="margin-top:14px">${g}</h3>${d.kinds.filter(k => k.group === g).map(k => h`<label class="toggle"><span><strong>${k.label}</strong></span><span class="sw"><input type="checkbox" data-on="parentEmail" data-k="${k.key}" ${d.settings[k.key] ? raw('checked') : ''}><span></span></span></label>`)}`)}
     <p class="small muted" style="margin-top:12px">Parents can also turn optional emails off for themselves in their own Settings.</p></section>`;
 }
@@ -1167,6 +1221,11 @@ Changes.parentEmail = async el => {
   const k = el.dataset.k, r = await api('admin-tools', { method: 'PATCH', body: { parentEmails: { [k]: el.checked } } });
   if (!r.ok) { el.checked = !el.checked; toast((r.data && r.data.error) || 'Could not save — please try again.'); return; }
   UI.parentEmails.settings = r.data.settings; toast(el.checked ? 'Parents will get this email.' : 'This email is now off for all parents.');
+};
+Changes.teacherEmails = async el => {
+  const r = await api('admin-tools', { method: 'PATCH', body: { teacherEmails: el.checked } });
+  if (!r.ok) { el.checked = !el.checked; toast((r.data && r.data.error) || 'Could not save — please try again.'); return; }
+  UI.parentEmails.teacherEmails = r.data.teacherEmails; toast(el.checked ? 'Teachers will now get emails.' : 'Emails to teachers are off.'); render({ keepScroll: true });
 };
 function myAdminAccount(u) {
   if (!u.mod) return h`<section class="panel" style="max-width:640px"><h2><span class="l">${ic('key')}Main admin login</span></h2><p class="muted mb0">The main admin username and password are set in Netlify (Site configuration → Environment variables → <code>ADMIN_USERNAME</code> and <code>ADMIN_PASSWORD</code>). Change them there, then redeploy. Moderators change their own password on this tab.</p></section>`;
@@ -1364,4 +1423,40 @@ Actions.modDelGo = async t => {
   const r = await api('moderators', { method: 'DELETE', body: { id: t.dataset.id } });
   if (!r.ok) { toast((r.data && r.data.error) || 'Could not remove — please try again.'); return; }
   await loadMods(); closeModal(); toast('Moderator removed.'); render({ keepScroll: true });
+};
+
+/* ---- Job applications ("Work with us" page): read, set a status, add notes, download CVs ---- */
+async function loadJobApps() { if (!LIVE_BACKEND) return; const r = await api('applications'); if (r.ok) UI.jobApps = r.data; }
+const JOB_CHIP = { New: 'chip-pink', Reviewing: 'chip-yellow', Interview: 'chip-blue', Offered: 'chip-green', 'Not progressed': 'chip-grey' };
+R('/admin/applications', (p, q, u) => {
+  const d = UI.jobApps, st = UI.jobFilter || '';
+  const list = d ? d.applications.filter(a => !st || a.status === st) : [];
+  const page = adminPage('Job applications', 'briefcase', 'Teachers who applied on the "Work with us" page', !LIVE_BACKEND ? h`<p class="muted">Available on the live site.</p>` : !d ? h`<p class="muted">Loading…</p>` : h`
+    <div class="toolbar"><div class="pills" role="group" aria-label="Filter by status"><button class="pill" data-act="jobFilter" data-s="" aria-pressed="${!st}">All (${d.applications.length})</button>${d.statuses.map(x => h`<button class="pill" data-act="jobFilter" data-s="${x}" aria-pressed="${st === x}">${x} (${d.applications.filter(a => a.status === x).length})</button>`)}</div><div class="grow"></div><a class="btn btn-outline btn-sm" href="#/work-with-us" target="_blank">${ic('external-link')}View the page</a></div>
+    ${list.length ? tableHTML(['Applicant', 'Subjects', 'Levels', 'Applied', 'Status', ''], list.map(a => h`<tr>${td('Applicant', h`<strong>${a.name}</strong><br><span class="small muted">${a.email}${a.phone ? ' · ' + a.phone : ''}</span>`)}${td('Subjects', [...a.subjects, a.otherSubjects].filter(Boolean).join(', '))}${td('Levels', a.levels.join(', '))}${td('Applied', fmtDate(new Date(a.createdAt).toISOString().slice(0, 10)))}${td('Status', chip(a.status, JOB_CHIP[a.status] || 'chip-grey'))}${td('', h`<button class="btn btn-outline btn-sm" data-act="jobOpen" data-id="${a.id}">Open</button>`, 'act')}</tr>`))
+      : emptyState({ icon: 'briefcase', title: st ? 'No applications with this status' : 'No applications yet', text: 'Applications sent from the "Work with us" page appear here, and the team gets an alert for each one.' })}`);
+  page.after = () => { if (LIVE_BACKEND) liveRefresh(loadJobApps()); };
+  return page;
+}, AR);
+Actions.jobFilter = t => { UI.jobFilter = t.dataset.s; render({ keepScroll: true }); };
+Actions.jobOpen = t => {
+  const a = UI.jobApps.applications.find(x => x.id === t.dataset.id); if (!a) return;
+  const row = (k, v) => v ? h`<dt>${k}</dt><dd style="white-space:pre-wrap">${v}</dd>` : '';
+  openModal({ title: a.name, wide: true, body: h`<dl class="kv">${row('Reference', a.ref)}${row('Email', a.email)}${row('Phone', a.phone)}${row('Based in', a.location)}${row('Subjects', [...a.subjects, a.otherSubjects].filter(Boolean).join(', '))}${row('Levels', a.levels.join(', '))}${row('Experience', a.experience)}${row('Qualifications', a.qualifications)}${row('Availability', a.availability)}${row('Right to work in the UK', a.rightToWork)}${row('DBS / PVG', a.dbs)}${row('Heard about us', a.heard)}${row('Applied', fmtDate(new Date(a.createdAt).toISOString().slice(0, 10)))}</dl>
+    ${a.cv ? h`<p style="margin-top:12px"><a class="btn btn-outline btn-sm" href="/api/applications?cv=${a.id}" download>${ic('download')}Download CV (${a.cv.name})</a></p>` : h`<p class="small muted" style="margin-top:12px">No CV attached.</p>`}
+    <form data-form="jobSave" data-id="${a.id}" novalidate style="margin-top:14px"><div class="form-grid">${fld({ name: 'status', label: 'Status', type: 'select', value: a.status, options: UI.jobApps.statuses })}${fld({ name: 'notes', label: 'Notes (only the MEA team sees these)', type: 'textarea', rows: 3, full: 1, value: a.notes || '' })}</div>
+    <div class="row" style="margin-top:14px;justify-content:space-between"><button type="button" class="btn btn-ghost" data-act="jobDel" data-id="${a.id}">${ic('trash')}Delete application</button><div class="row"><button type="button" class="btn btn-outline" data-act="closeModal">Close</button><button class="btn btn-primary" type="submit">Save</button></div></div></form>` });
+};
+Forms.jobSave = async (f, v) => {
+  const r = await api('applications', { method: 'PATCH', body: { id: f.dataset.id, status: v.status, notes: v.notes } });
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not save — please try again.'); return; }
+  const i = UI.jobApps.applications.findIndex(x => x.id === f.dataset.id); if (i >= 0) UI.jobApps.applications[i] = r.data.application;
+  closeModal(); toast('Saved.'); render({ keepScroll: true });
+};
+Actions.jobDel = async t => {
+  const reason = await askReason({ title: 'Delete this application?', intro: 'The application and its CV are deleted for good.', label: 'Reason (kept in the activity log)', confirm: 'Delete', danger: true, optional: true });
+  if (reason === null) return;
+  const r = await api('applications', { method: 'DELETE', body: { id: t.dataset.id, reason: typeof reason === 'string' ? reason : '' } });
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not delete — please try again.'); return; }
+  UI.jobApps.applications = UI.jobApps.applications.filter(x => x.id !== t.dataset.id); closeModal(); toast('Application deleted.'); render({ keepScroll: true });
 };

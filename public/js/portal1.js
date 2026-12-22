@@ -28,6 +28,29 @@ const svcIcon = sid => h`<span class="ico c-${grpOf(sid)}">${ic(subj(sid).icon)}
 const invoiceForEnrolment = e => S.invoices.find(i => i.status === 'Due' && (i.enrolmentIds || []).includes(e.id));
 const payLink = e => { const inv = invoiceForEnrolment(e); return inv ? '/my-mea/payments/invoices/' + inv.id : '/my-mea/payments'; };
 
+/* ---------------- Free lessons just taken ----------------
+   A free-lesson-only place whose lesson has happened: shown on the dashboard and My Courses
+   so the family can carry on in the same class and pay in one step. Shown for 30 days after
+   the lesson, until they carry on in that class (or press "Not now"). */
+function freeLessonSession(e) {
+  const cl = classById(e.classId); if (!cl) return null;
+  const from = [e.activeFrom, e.created, cl.startDate].filter(Boolean).sort().pop();
+  return classSessions(cl, from, isoAdd(from, 70))[0] || null;
+}
+const freeLessonDone = e => { if (!e.freeOnly || !['Active', 'Completed'].includes(e.status)) return false; if (e.status === 'Completed') return true; const s = freeLessonSession(e); return !!s && !isFuture(s); };
+function freeLessonsTaken(u) {
+  const ks = myKids(u), hidden = new Set(S.freeDismissed || []), today = todayISO();
+  return S.enrolments.filter(e => ks.some(k => k.id === e.childId) && !hidden.has(e.id) && freeLessonDone(e))
+    .map(e => ({ e, cl: classById(e.classId), k: childById(e.childId), s: freeLessonSession(e) }))
+    .filter(x => x.cl && x.k && x.cl.status === 'Running' && x.cl.endDate >= today && (!x.s || isoAdd(x.s.date, 30) >= today)
+      && !S.enrolments.some(o => o.id !== x.e.id && o.childId === x.e.childId && o.classId === x.e.classId && liveStatuses.includes(o.status)));
+}
+function freeFollowUp(u) {
+  const list = freeLessonsTaken(u); if (!list.length) return '';
+  return h`<section class="panel free-follow" style="margin-bottom:20px"><h2><span class="l">${ic('sparkles')}Enjoyed the free lesson?</span></h2><p class="muted" style="margin-top:-4px">Carry on in the same class: choose how you'd like to pay and we'll confirm the place.</p><div class="list">${list.map(x => { const co = clsCourse(x.cl), t = teacherOf(x.cl); return h`<div class="li">${svcIcon(co.subject)}<div class="grow"><div class="t">${co.title}</div><div class="s">${x.k.first} had a free lesson${x.s ? ' on ' + fmtDate(x.s.date) : ''}${!t.missing ? ' with ' + t.name : ''} · ${schedText(x.cl).short}</div></div><div class="row" style="gap:8px"><a class="btn btn-pink btn-sm" href="#/my-mea/courses/enrol/${x.cl.id}${qs({ child: x.k.id })}">Continue and pay</a><button type="button" class="btn btn-ghost btn-sm" data-act="freeNotNow" data-id="${x.e.id}">Not now</button></div></div>`; })}</div></section>`;
+}
+Actions.freeNotNow = t => { S.freeDismissed = [...(S.freeDismissed || []), t.dataset.id]; save(); toast('Hidden. You can still enrol any time from Find a Course.'); render({ keepScroll: true }); };
+
 /* ---------------- Dashboard ---------------- */
 R('/my-mea', (p, q, u) => {
   const ks = myKids(u), now = ukNow();
@@ -44,7 +67,7 @@ R('/my-mea', (p, q, u) => {
     <div class="kids"><div class="welcome"><h2>Welcome back, ${u.name.split(' ')[0]}!</h2><p class="muted mb0">Here’s what’s happening with your children today.</p></div>
       ${ks.map((k, i) => h`<div class="kid kc-${kidColor(i)}"><div class="top">${avatar(k.first, i)}<div><h3>${k.first}</h3><div class="yr">${k.stage}</div></div></div><div class="cnt">${plural(courseCount(k), 'course')}</div><div class="foot"><a class="btn btn-outline btn-sm btn-block" href="#/my-mea/children/${k.id}">View Profile</a></div></div>`)}
       <a class="kid-add" href="#/my-mea/children/add"><span class="ico">${ic('plus')}</span>Add Child</a></div>
-    ${appBanner()}${parentChecklist(u, ks)}
+    ${freeFollowUp(u)}${appBanner()}${parentChecklist(u, ks)}
     ${pending || due ? h`<div class="stack" style="margin-bottom:20px">${pending ? h`<div class="alert alert-warn">${ic('clock')}<span><strong>${plural(pending, 'enrolment')} awaiting confirmation.</strong> We’ll notify you as soon as your place is confirmed. <a href="#/my-mea/courses">View My Courses</a></span></div>` : ''}${due ? h`<div class="alert alert-info">${ic('credit-card')}<span><strong>${due.period} invoice due ${fmtDate(due.due, 'dmy')}.</strong> <a href="#/my-mea/payments">View Payments</a></span></div>` : ''}</div>` : ''}
     <div class="cols-2"><div class="stack">
       <section class="panel" aria-labelledby="d-up"><h2 id="d-up"><span class="l">${ic('calendar')}This week</span><a href="#/my-mea/timetable">View Full Timetable</a></h2>
@@ -159,7 +182,7 @@ R('/my-mea/courses', (p, q, u) => {
   return {
     title: 'My Courses', shell: 'parent', ptitle: 'My Courses', psub: 'All your children’s courses in one place', body: h`
     <div class="toolbar">${kidPicker(u, true)}<div class="field"><label for="cst">Filter by status</label><select class="sel" id="cst" data-on="cStatus"><option value="">All courses</option>${['Live', 'Active', 'Pending Confirmation', 'Awaiting Payment', 'Waitlisted', 'Completed'].map(s => h`<option value="${s}" ${status === s ? raw('selected') : ''}>${s === 'Live' ? 'Current (not completed)' : s}</option>`)}</select></div><div class="grow"></div><a class="btn btn-outline btn-sm" href="#/my-mea/children/add" title="Add another child">${ic('user-plus')}Add Child</a>${btn('Find a Course', '/my-mea/courses/find', 'btn-pink', 'search')}</div>
-    ${(() => { const mine = (S.o2o || []).filter(x => x.status !== 'Withdrawn' && ks.some(k => k.id === x.childId)); return mine.length ? h`<section class="panel" style="margin-bottom:18px"><h2><span class="l">${ic('user')}One-to-one requests</span></h2><div class="list">${mine.map(x => h`<div class="li"><div class="grow"><div class="t">${subj(x.subject).name} · ${childById(x.childId).first}</div><div class="s">${o2oSummary(x.slots)}${x.note ? ' · ' + x.note : ''}</div></div>${chip(x.status === 'Requested' ? 'Awaiting arrangement' : x.status, x.status === 'Arranged' ? 'chip-green' : x.status === 'Declined' ? 'chip-red' : 'chip-yellow')}${x.status === 'Requested' ? h`<button class="btn btn-ghost btn-sm" data-act="o2oCancel" data-id="${x.id}">Cancel</button>` : ''}</div>`)}</div></section>` : ''; })()}
+    ${freeFollowUp(u)}${(() => { const mine = (S.o2o || []).filter(x => x.status !== 'Withdrawn' && ks.some(k => k.id === x.childId)); return mine.length ? h`<section class="panel" style="margin-bottom:18px"><h2><span class="l">${ic('user')}One-to-one requests</span></h2><div class="list">${mine.map(x => h`<div class="li"><div class="grow"><div class="t">${subj(x.subject).name} · ${childById(x.childId).first}</div><div class="s">${o2oSummary(x.slots)}${x.note ? ' · ' + x.note : ''}</div></div>${chip(x.status === 'Requested' ? 'Awaiting arrangement' : x.status, x.status === 'Arranged' ? 'chip-green' : x.status === 'Declined' ? 'chip-red' : 'chip-yellow')}${x.status === 'Requested' ? h`<button class="btn btn-ghost btn-sm" data-act="o2oCancel" data-id="${x.id}">Cancel</button>` : ''}</div>`)}</div></section>` : ''; })()}
     ${groups.length ? groups.map(g => h`<section class="panel" style="margin-bottom:18px"><h2><span class="l">${avatar(g.k.first, kidIdx(g.k), 'sm')}${g.k.first} · ${g.k.stage}</span></h2><div class="list">${g.en.map(row)}</div></section>`) : emptyState({ icon: 'book-open', title: 'No courses yet', text: 'Find a class that suits your child’s year and subject.', action: btn('Find a Course', '/my-mea/courses/find', 'btn-primary') })}`
   };
 }, PR);
@@ -357,7 +380,7 @@ function enrolView(mode) {
     if (!E.period) E.period = 'month';
     if (q.child && childById(q.child) && childById(q.child).parentId === u.id) E.child = q.child;
     if (!E.child) E.child = ks.length === 1 ? ks[0].id : (ks.find(k => !stageMismatch(k, co)) || ks[0]).id;
-    const kid = childById(E.child), mm = stageMismatch(kid, co), dup = S.enrolments.find(e => e.childId === kid.id && e.classId === cl.id && ['Active', 'Pending Confirmation', 'Awaiting Payment', 'Waitlisted'].includes(e.status));
+    const kid = childById(E.child), mm = stageMismatch(kid, co), dup = S.enrolments.find(e => e.childId === kid.id && e.classId === cl.id && ['Active', 'Pending Confirmation', 'Awaiting Payment', 'Waitlisted'].includes(e.status) && !freeLessonDone(e));
     const sc = schedText(cl), title = mode === 'waitlist' ? 'Join Waitlist' : 'Request Enrolment';
     const free = freeLessonLikely(kid.id, cl), withF = t => withFreeLesson(t, free);
     if (E.period === 'free' && !free) E.period = 'month';

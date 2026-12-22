@@ -48,6 +48,7 @@ Forms.changePw = async (f, v) => {
     const r = u.role === 'teacher' ? await api('teachers', { method: 'POST', body: { action: 'password', current: v.current, password: v.password } }) : await api('account', { method: 'POST', body: { action: 'password', current: v.current, password: v.password } });
     if (!r.ok) { showErrors(f, { [(r.data && r.data.field) || 'current']: (r.data && r.data.error) || 'Could not change it — please try again.' }); return; }
   } else u.pw = hashPw(v.password, u.email);
+  if (u.role === 'teacher') u.pwDefault = false;
   save(); f.reset(); toast('Password updated.');
 };
 Forms.changeEmail = async (f, v) => {

@@ -30,8 +30,10 @@ export default async (req) => {
     if (body.action !== "password") return err(403, "Only admin can create teacher accounts.");
     const t = await getTeacher(payload.id);
     if (!t || !(await verifyTeacherLogin(t.email, body.current))) return err(400, "Your current password isn't right.", { field: "current" });
+    if (String(body.password) === String(body.current)) return err(400, "Choose a new password that's different from your current one.", { field: "password" });
     const { teacher, error } = await adminSetTeacherPassword(t.id, body.password);
     if (error) return err(400, error, { field: "password" });
+    if (teacher.pwDefault) await updateTeacher(t.id, { pwDefault: false });
     const token = signToken({ role: "teacher", id: teacher.id, name: teacher.name, email: teacher.email, epoch: teacher.epoch, exp: Math.floor(Date.now() / 1000) + SESSION_SECONDS });
     return json({ ok: true }, 200, { "set-cookie": sessionCookie(req, token, SESSION_SECONDS) });
   }

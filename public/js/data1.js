@@ -17,7 +17,7 @@ const SYS = {
     ]
   },
   sco: {
-    id: 'sco', name: 'Scotland', short: 'Scotland', blurb: 'Primary • S1–S3 • National 5 • Higher • Advanced Higher',
+    id: 'sco', name: 'Scotland', short: 'Scotland', blurb: 'Primary • S1–S3 • National 4 & 5 • Higher • Advanced Higher',
     boards: ['SQA'],
     levels: [
       { id: 'sprimary', name: 'Primary', ages: '5–12', years: ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7'] },
@@ -36,9 +36,13 @@ const SUBJECTS = [
   { id: 'biology', name: 'Biology', short: 'Biology', icon: 'leaf', grp: 'pink' },
   { id: 'chemistry', name: 'Chemistry', short: 'Chemistry', icon: 'beaker', grp: 'pink' },
   { id: 'physics', name: 'Physics', short: 'Physics', icon: 'atom', grp: 'pink' },
+  { id: 'physiology', name: 'Physiology', short: 'Physiology', icon: 'leaf', grp: 'pink' },
+  { id: 'furthermaths', name: 'Further Maths', short: 'Further Maths', icon: 'calculator', grp: 'blue' },
+  { id: 'statistics', name: 'Statistics', short: 'Statistics', icon: 'bar-chart', grp: 'blue' },
   { id: 'computing', name: 'Computing', short: 'Computing', icon: 'monitor', grp: 'green' },
   { id: 'arabic', name: 'Arabic', short: 'Arabic', icon: 'languages', grp: 'purple' },
   { id: 'french', name: 'French', short: 'French', icon: 'languages', grp: 'purple' },
+  { id: 'spanish', name: 'Spanish', short: 'Spanish', icon: 'languages', grp: 'purple' },
   { id: 'business', name: 'Business', short: 'Business', icon: 'briefcase', grp: 'navy' },
   { id: 'history', name: 'History', short: 'History', icon: 'landmark', grp: 'navy' }
 ];
@@ -87,6 +91,13 @@ const TOPICS = {
     l: 'Greetings & personal information|School & daily routine|Family & friends|Free time & hobbies|Town & travel|Past & future tenses',
     e: 'Identity & culture|Local area & travel|School & future plans|Global issues|Listening & reading skills|Speaking & writing exams'
   },
+  spanish: {
+    l: 'Greetings & personal information|School & daily routine|Family & friends|Free time & hobbies|Town & travel|Past & future tenses',
+    e: 'Identity & culture|Local area & travel|School & future plans|Global issues|Listening & reading skills|Speaking & writing exams'
+  },
+  furthermaths: { e: 'Algebra & functions|Coordinate geometry|Calculus|Matrices|Trigonometry|Geometry & proof' },
+  statistics: { e: 'Collecting & representing data|Averages & spread|Correlation & regression|Probability|Index numbers & time series|Statistical investigation' },
+  physiology: { s: 'Cells & tissues|The cardiovascular system|Respiration & gas exchange|The nervous system|Hormones & homeostasis|Muscles & movement' },
   business: { e: 'Enterprise & entrepreneurship|Business planning|Marketing & the customer|Operations & finance|Human resources|Influences on business' },
   history: { e: 'Thematic study|Historic environment|Period study|Modern depth study|Source analysis|Essay writing & exam technique' }
 };
