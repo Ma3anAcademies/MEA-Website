@@ -168,7 +168,7 @@ R('/my-mea/children/:id', (p, q, u) => {
     ${q.new ? h`<div class="alert alert-ok" style="margin-bottom:20px">${ic('check-circle')}<span><strong>${k.first} has been added.</strong> Next, find classes that suit ${k.first}’s year and subjects.</span><a class="btn btn-pink btn-sm" style="margin-left:auto" href="#/my-mea/courses/find${qs({ child: k.id })}">Find Available Courses</a></div>` : ''}
     <div class="cols-2b"><div class="panel"><h2><span class="l">${avatar(k.first, i)}Profile</span><a href="#/my-mea/children/${k.id}/edit">Edit</a></h2><dl class="kv"><dt>Name</dt><dd>${k.first} ${k.last}</dd><dt>Education system</dt><dd>${SYS[k.sys].name}</dd><dt>School year</dt><dd>${k.stage} (${levelName(lv)})</dd>${k.dob ? h`<dt>Date of birth</dt><dd>${fmtDate(k.dob, 'dmy')}</dd>` : ''}${k.school ? h`<dt>School</dt><dd>${k.school}</dd>` : ''}<dt>Status</dt><dd>${statusChip(k.status)}</dd></dl>${LIVE_BACKEND ? (k.removalRequest ? h`<div class="alert alert-info" style="margin-top:10px">${ic('clock')}<span>You've asked MEA to remove ${k.first}. <button class="link-btn" data-act="removeKidCancel" data-id="${k.id}">Cancel request</button></span></div>` : h`<button class="btn btn-ghost btn-sm" style="color:var(--danger,#b42318);margin-top:10px" data-act="removeKid" data-id="${k.id}">${ic('trash')}Ask to remove ${k.first}</button>`) : ''}</div>
       <div class="panel"><h2><span class="l">${ic('book-open')}Courses</span><a href="#/my-mea/courses/find${qs({ child: k.id })}">Find courses</a></h2>${en.length ? h`<div class="list">${en.map(e => { const cl = classById(e.classId), co = clsCourse(cl); return h`<div class="li">${svcIcon(co.subject)}<div class="grow"><div class="t">${co.title}</div><div class="s">${schedText(cl).short}</div></div>${statusChip(e.status)}</div>`; })}</div>` : raw('<p class="muted">No courses yet.</p>')}</div></div>
-    ${rec.length ? h`<section style="margin-top:22px"><h2 style="font-size:1.25rem">Available courses for ${k.first}</h2><div class="grid g3">${rec.map(cl => classCard(cl, u))}</div><p style="margin-top:14px"><a class="btn btn-outline" href="#/my-mea/courses/find${qs({ child: k.id })}">See all courses for ${k.first}</a></p></section>` : ''}`
+    ${rec.length ? h`<section style="margin-top:22px"><h2 style="font-size:1.25rem">Available courses for ${k.first}</h2><div class="grid g3">${courseCards(rec.map(cl => ({ cl })), u).html}</div><p style="margin-top:14px"><a class="btn btn-outline" href="#/my-mea/courses/find${qs({ child: k.id })}">See all courses for ${k.first}</a></p></section>` : ''}`
   };
 }, PR);
 
@@ -215,7 +215,7 @@ R('/my-mea/courses/find', (p, q, u) => {
       <div class="pick" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">${subs.map(s => h`<button type="button" data-act="subjPick" data-s="${s.id}" aria-pressed="${F.subject === s.id}">${ic(s.icon)} ${s.name}<small>${F.subject === s.id && F.mode === 'group' ? 'Group sessions' : 'Group or one-to-one'}</small></button>`)}</div></section>
     ${F.subject && F.mode === 'group' ? h`<div class="alert alert-info" style="margin-bottom:14px">${ic('users')}<span><strong>Group sessions for ${subj(F.subject).name}</strong> (${money(gPrice)} per lesson). Pick one of the available time slots below. <button type="button" class="btn btn-ghost btn-sm" data-act="subjClear">Show all subjects</button></span></div>` : ''}
     <p class="muted"><strong>${plural(list.length, 'class', 'classes')}</strong> available for ${kid.first}. Select more than one to enrol in several at once${SITE.multiCourseLessons ? ` — select ${SITE.multiCourseLessons}+ lessons in total and get ${SITE.multiCourseDiscount}% off` : ''}.</p>
-    ${list.length ? h`<div class="grid g3">${list.map(cl => classCard(cl, u, null, null, { select: true, kidId: kid.id }))}</div>` : emptyState({ icon: 'search', title: 'No classes match', text: 'Try changing the filters, or contact us and we will help you find a suitable class.', action: btn('Contact Support', '/my-mea/support', 'btn-primary') })}
+    ${list.length ? h`<div class="grid g3">${courseCards(list.map(cl => ({ cl })), u, { select: true, kidId: kid.id }).html}</div>` : emptyState({ icon: 'search', title: 'No classes match', text: 'Try changing the filters, or contact us and we will help you find a suitable class.', action: btn('Contact Support', '/my-mea/support', 'btn-primary') })}
     ${(UI.basket || []).length ? h`<div class="panel row between" style="position:sticky;bottom:12px;margin-top:20px;background:var(--blue-d);color:#fff;box-shadow:0 6px 24px rgba(0,0,0,.25)"><div><strong>${plural((UI.basket || []).length, 'course')} selected</strong><div class="small" style="opacity:.85">Review children, billing and any discount before confirming.</div></div><div class="row" style="gap:8px"><button class="btn btn-ghost" data-act="basketClear" style="color:#fff">Clear</button><a class="btn btn-pink" href="#/my-mea/courses/basket">Review Selection</a></div></div>` : ''}`
   };
 }, PR);
@@ -483,6 +483,30 @@ Actions.cancelEnrolYes = async t => {
 };
 
 /* ---------------- Timetable ---------------- */
+/* Add to my calendar (parents and teachers): a private link that Outlook, Google Calendar or
+   Apple Calendar follows, so lessons and changes appear there (netlify/functions/calendar.mjs). */
+Actions.calOpen = async (t, e, reset) => {
+  if (!LIVE_BACKEND) { toast('Available on the live site.'); return; }
+  const r = await api('calendar', { method: 'POST', body: { reset: reset === true } });
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not get your calendar link — please try again.'); return; }
+  const link = r.data.link, enc = encodeURIComponent(link), web = link.replace(/^https?:/, 'webcal:'), teacher = me().role === 'teacher';
+  const opt = (href, name, note) => h`<a class="btn btn-outline btn-block" href="${href}" ${href.startsWith('https') ? raw('target="_blank" rel="noopener noreferrer"') : ''}>${ic('calendar')}${name}</a><p class="small muted" style="margin:4px 0 12px">${note}</p>`;
+  openModal({ title: 'Add to my calendar', body: h`<p style="margin-top:0">${teacher ? 'Your lessons' : 'All your children’s lessons'} will appear in your calendar and update by themselves when something changes.</p>
+    ${opt(`https://outlook.live.com/calendar/0/addfromweb?url=${enc}&name=MEA%20lessons`, 'Outlook (personal)', 'For Outlook.com, Hotmail and Live accounts.')}
+    ${opt(`https://outlook.office.com/calendar/0/addfromweb?url=${enc}&name=MEA%20lessons`, 'Outlook (work or school)', 'For Microsoft 365 accounts.')}
+    ${opt(`https://calendar.google.com/calendar/render?cid=${encodeURIComponent(web)}`, 'Google Calendar', 'Best done on a computer.')}
+    ${opt(web, 'Apple Calendar', 'Opens on iPhone, iPad and Mac.')}
+    <label class="field"><span class="lbl">Or copy your link into any calendar app</span><input class="inp" id="cal_link" readonly value="${link}"></label>
+    <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" data-act="calCopy">Copy link</button><a class="btn btn-ghost btn-sm" href="${link}&amp;download=1" download="mea-lessons.ics">${ic('download')}Download a file instead</a></div>
+    <p class="small muted" style="margin-top:12px">Calendar apps check for changes every few hours, and some take up to a day, so check the website for last-minute changes. A downloaded file doesn’t update.</p>
+    <p class="small muted mb0">Keep this link private: anyone who has it can see ${teacher ? 'your lesson times' : 'your children’s first names and lesson times'}. <button type="button" class="link-btn" data-act="calReset">Get a new link</button> (the old one stops working).</p>` });
+};
+Actions.calReset = async t => { await Actions.calOpen(t, null, true); toast('New link made. The old one no longer works.'); };
+Actions.calCopy = () => {
+  const i = $('#cal_link'); i.select();
+  const ok = () => toast('Link copied.'), fail = () => toast('Press Ctrl+C (or hold and choose Copy) to copy the link.');
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(i.value).then(ok, fail); else fail();
+};
 R('/my-mea/timetable', (p, q, u) => {
   const sel = kidSel(u, true), today = todayISO();
   if (!UI.ttWeek) UI.ttWeek = mondayOf(today); if (!UI.ttView) UI.ttView = window.innerWidth < 800 ? 'list' : 'week';
@@ -497,7 +521,7 @@ R('/my-mea/timetable', (p, q, u) => {
   return {
     title: 'Timetable', shell: 'parent', ptitle: 'Timetable', picon: 'calendar', psub: 'View all your children’s class schedule in one place', body: h`
     <div class="toolbar">${kidPicker(u, true)}<div class="field"><span class="lbl">View</span><div class="seg" role="group" aria-label="View"><button type="button" data-act="ttView" data-v="week" aria-pressed="${UI.ttView === 'week'}">${ic('calendar')}Week</button><button type="button" data-act="ttView" data-v="list" aria-pressed="${UI.ttView === 'list'}">${ic('list')}List</button></div></div>
-      <div class="field"><span class="lbl">Week</span><div class="row" style="gap:6px"><button class="btn btn-outline btn-sm" data-act="ttWeek" data-d="-7" aria-label="Previous week">${ic('chevron-left')}</button><strong style="min-width:150px;text-align:center">${fmtDate(mon, 'dm')} – ${fmtDate(sun, 'dmy')}</strong><button class="btn btn-outline btn-sm" data-act="ttWeek" data-d="7" aria-label="Next week">${ic('chevron-right')}</button><button class="btn btn-primary btn-sm" data-act="ttGoto" data-d="${today}">Today</button></div></div></div>
+      <div class="field"><span class="lbl">Week</span><div class="row" style="gap:6px"><button class="btn btn-outline btn-sm" data-act="ttWeek" data-d="-7" aria-label="Previous week">${ic('chevron-left')}</button><strong style="min-width:150px;text-align:center">${fmtDate(mon, 'dm')} – ${fmtDate(sun, 'dmy')}</strong><button class="btn btn-outline btn-sm" data-act="ttWeek" data-d="7" aria-label="Next week">${ic('chevron-right')}</button><button class="btn btn-primary btn-sm" data-act="ttGoto" data-d="${today}">Today</button></div></div><div class="field"><span class="lbl">Outlook, Google, Apple</span><button type="button" class="btn btn-outline btn-sm" data-act="calOpen">${ic('calendar')}Add to my calendar</button></div></div>
     <div class="cols-2" style="grid-template-columns:minmax(0,1fr) 280px"><div><div style="overflow-x:auto">${main}</div><p class="small muted" style="margin-top:12px">${ic('info')} All times are UK time. Classes are online unless stated otherwise. Each class shows the child’s name.</p></div>
       <aside class="stack"><div class="panel"><h2 style="font-size:1rem">Calendar</h2>${cal}</div>${legend.length ? h`<div class="panel"><h2 style="font-size:1rem">Legend</h2><div class="legend" style="flex-direction:column;gap:6px">${legend.map(g => h`<span><i class="dot-${g}"></i>${GRP_LABEL[g]}</span>`)}</div></div>` : ''}<div class="panel" style="background:var(--yellow-50)"><h3 style="font-size:1rem">Need to change a class?</h3><p class="small muted">Contact our support team and we’ll be happy to help.</p><a class="btn btn-outline btn-sm" href="#/my-mea/support?topic=timetable">Contact Support</a></div></aside></div>`
   };

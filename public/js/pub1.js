@@ -49,6 +49,45 @@ function classCard(cl, u, year, levelLabel, opts) {
   <div class="btns"><a class="btn btn-outline btn-sm" href="#/courses/${co.slug}">View Course</a>${selectBtn}${enrolBtn(cl, u, el, a)}</div></article>`;
 }
 
+/* One card per course: classes of the same course (same subject, level and exam board —
+   only the teacher or time differs) are shown together. The card lists the times; Enrol
+   opens the chooser with every time slot for that course. items: [{ cl, year, levelLabel }]. */
+function courseCards(items, u, opts) {
+  const groups = [];
+  items.forEach(it => { const k = it.cl.courseId + '|' + (it.year || ''); const g = groups.find(x => x.k === k); if (g) g.cls.push(it.cl); else groups.push({ k, cls: [it.cl], year: it.year, levelLabel: it.levelLabel }); });
+  return { count: groups.length, html: groups.map(g => g.cls.length === 1 ? classCard(g.cls[0], u, g.year, g.levelLabel, opts) : groupCard(g, u, opts)) };
+}
+const AV_RANK = { open: 0, limited: 1, full: 2, closed: 3 };
+function groupCard(g, u, opts) {
+  const cls = [...g.cls].sort((a, b) => ((a.days[0].d + 6) % 7) - ((b.days[0].d + 6) % 7) || a.days[0].start.localeCompare(b.days[0].start));
+  const co = clsCourse(cls[0]), best = cls.map(avail).sort((a, b) => AV_RANK[a.k] - AV_RANK[b.k])[0];
+  const mainTitle = g.year || co.title;
+  const levelChip = g.year ? chip(g.levelLabel || levelName(co.level), 'chip-grey', LV_ICON[co.level] || 'layers') : chip(levelName(co.level), 'chip-blue', LV_ICON[co.level] || 'layers');
+  const kidId = u && u.role === 'parent' ? (opts && opts.kidId) || (UI.kid && childById(UI.kid) && childById(UI.kid).parentId === u.id ? UI.kid : '') : '';
+  const free = kidId && cls.some(cl => freeLessonLikely(kidId, cl));
+  const fees = cls.map(classFee), from = Math.min(...fees);
+  const shown = cls.slice(0, 4), teachers = [...new Set(cls.map(teacherName))];
+  const picked = opts && opts.select && UI.basket ? cls.filter(cl => UI.basket.some(b => b.classId === cl.id)).length : 0;
+  const el = enrolLink(cls.find(cl => avail(cl).k !== 'closed') || cls[0], u);
+  const action = opts && opts.select ? h`<button type="button" class="btn ${picked ? 'btn-primary' : 'btn-pink'} btn-sm" data-act="groupTimes" data-ids="${cls.map(c => c.id).join(',')}" data-kid="${kidId}">${ic(picked ? 'check-circle' : 'clock')}${picked ? `${picked} selected` : 'Choose a time'}</button>`
+    : u && u.role === 'parent' ? h`<button type="button" class="btn btn-pink btn-sm" data-act="courseEnrol" data-slug="${co.slug}">Choose a time &amp; enrol</button>`
+    : el ? h`<a class="btn btn-pink btn-sm" href="#${el.href}">Enrol</a>` : '';
+  return h`<article class="ccard acc-${grpOf(co.subject)}"><div class="chips">${levelChip}${co.board ? chip(co.board, 'chip-grey') : ''}${chip(best.label, best.cls, best.icon)}${free ? chip('First lesson free', 'chip-green', 'sparkles') : ''}</div>
+  <h3><a href="#/courses/${co.slug}">${mainTitle}</a></h3><div class="small muted">${subj(co.subject).name}</div>
+  <div class="meta"><div>${ic('calendar')}<span><strong>${cls.length} times to choose from</strong></span></div>${shown.map(cl => h`<div>${ic('clock')}<span>${schedText(cl).short}${teachers.length > 1 ? ' · ' + teacherName(cl) : ''}</span></div>`)}${cls.length > shown.length ? h`<div>${ic('plus')}<span>${plural(cls.length - shown.length, 'more time')}</span></div>` : ''}${teachers.length === 1 ? h`<div>${ic('graduation-cap')}<span>${teachers[0]}</span></div>` : ''}<div>${ic('laptop')}<span>Live online classes · UK time</span></div></div>
+  <div class="foot">${me() ? h`<div class="fee">${fees.some(f => f !== from) ? h`<small>from </small>` : ''}${money(from)} <small>/ lesson</small></div>` : h`<div class="small muted">Sign in to see prices</div>`}</div>
+  <div class="btns"><a class="btn btn-outline btn-sm" href="#/courses/${co.slug}">View Course</a>${action}</div></article>`;
+}
+/* Find a Course (several at once): pick which time(s) of a course to add to the selection. */
+Actions.groupTimes = t => {
+  const ids = t.dataset.ids.split(','), u = me(), kidId = t.dataset.kid;
+  const body = () => { const cls = ids.map(classById).filter(Boolean), co = clsCourse(cls[0]);
+    return h`<p class="muted" style="margin-top:0">${co.title} runs at ${cls.length} times. Select the one that suits you.</p><div class="lc-slots">${cls.map(cl => { const sc = schedText(cl), aa = avail(cl), on = UI.basket && UI.basket.some(b => b.classId === cl.id);
+      return h`<div class="lc-slot"><div class="info"><div class="strong">${sc.days} · ${sc.time}</div>${teacherLine(cl)}<div class="small muted">${[classWhen(cl), money(classFee(cl)) + ' / lesson'].join(' · ')}</div></div><div class="act">${kidId && freeLessonLikely(kidId, cl) ? chip('First lesson free', 'chip-green', 'sparkles') : ''}${chip(aa.label, aa.cls, aa.icon)}${aa.k !== 'closed' ? h`<button type="button" class="btn ${on ? 'btn-primary' : 'btn-outline'} btn-sm" data-act="groupPick" data-id="${cl.id}" aria-pressed="${!!on}">${ic(on ? 'check-circle' : 'plus')}${on ? 'Selected' : 'Select'}</button>` : ''}</div></div>`; })}</div>`; };
+  openModal({ title: 'Choose a time', wide: true, body: body(), foot: h`<button type="button" class="btn btn-primary" data-act="closeModal">Done</button>` });
+};
+Actions.groupPick = t => { Actions.basketToggle(t); const b = t.closest('.lc-slot'); const on = UI.basket.some(x => x.classId === t.dataset.id); t.className = `btn ${on ? 'btn-primary' : 'btn-outline'} btn-sm`; t.setAttribute('aria-pressed', on); t.innerHTML = String(h`${ic(on ? 'check-circle' : 'plus')}${on ? 'Selected' : 'Select'}`); };
+
 /* ---------------- HOME ---------------- */
 function finderHome() {
   const f = S.finder, sys = f.system, lv = sys && f.year ? levelOfStage(sys, f.year) : null;
@@ -142,7 +181,8 @@ R('/courses', (p, q, u) => {
     <div class="grid g2">${Object.values(SYS).map(s => h`<button type="button" class="sysopt" data-act="setSys" data-sys="${s.id}" aria-pressed="${sys === s.id}" style="padding:20px">${flag(s.id, 56)}<span><span class="t" style="font-size:1.1rem">${s.name}</span><br><span class="s">${s.blurb}</span></span></button>`)}</div></div></section>`;
   if (!sys) return { title: 'Courses & Subjects', body: h`${banr}${selector}<section class="sec" style="padding-top:0"><div class="wrap">${emptyState({ icon: 'globe', title: 'Choose your education system to begin', text: 'Once you choose, you can browse stages and subjects, or narrow classes by year, exam board, day and availability.', action: h`<a class="btn btn-outline" href="#/resources/choosing-the-right-level">Not sure which level?</a>` })}</div></section>` };
   const sysO = SYS[sys], lvId = f.level || (f.year ? levelOfStage(sys, f.year) : '');
-  const rows = courseFinderRows(f);
+  // A year chosen: cards headed by that year. No year: one card per course (not one per year).
+  const rows = courseFinderRows(f), cards = courseCards(f.year ? rows : [...new Map(rows.map(r => [r.cl.id, { cl: r.cl }])).values()], u);
   const subs = SUBJECTS.filter(s => !isOff('subjects', s.id) && findClasses({ sys, level: lvId, subject: s.id }).length);
   const boards = [...new Set(findClasses({ sys, level: lvId, subject: f.subject }).map(c => clsCourse(c).board).filter(Boolean))];
   const days = [1, 2, 3, 4, 5, 6, 0];
@@ -162,8 +202,8 @@ R('/courses', (p, q, u) => {
       <h2 style="font-size:1.4rem;margin-top:26px">Browse by year · ${sysO.short}</h2>
       ${carousel('cf-year-car', raw((() => { const out = []; let idx = 0; activeLevels(sys).forEach(l => { if (l.id === 'btec') return; l.years.forEach((y, i) => out.push(h`<button type="button" class="stage car-item-sm" data-act="setYear" data-year="${y}" aria-pressed="${f.year === y}"><span class="ico c-${LV_COLOR[l.id]}">${ic(LV_ICON[l.id])}</span><span><span class="t">${y} <small style="font-weight:400;opacity:.65;font-size:.75em">${l.name}</small></span><br><span class="s">Ages ${yearAge(l, i)}</span></span></button>`)); }); const btec = activeLevels(sys).find(l => l.id === 'btec'); if (btec) out.push(h`<button type="button" class="stage car-item-sm" data-act="setLevel" data-level="btec" aria-pressed="${lvId === 'btec'}"><span class="ico c-${LV_COLOR.btec}">${ic(LV_ICON.btec)}</span><span><span class="t">BTEC</span><br><span class="s">Ages ${btec.ages}</span></span></button>`); return out.map(x => x.toString()).join(''); })()), 'Browse by year')}
       ${filters}
-      <div class="results-head" id="results"><h2 style="margin:0;font-size:1.4rem">${plural(rows.length, 'class', 'classes')} found</h2>${f.subject ? h`<div class="chips">${chip(subj(f.subject).name, 'chip-blue')}</div>` : ''}</div>
-      ${rows.length ? h`<div class="grid g3">${rows.map(r => classCard(r.cl, u, r.year, r.levelLabel))}</div>` : emptyState({ icon: 'search', title: 'No classes match those filters', text: 'Try a different year, subject or day, or reset the filters. If you cannot find what you need, contact us and we will help.', action: h`<div class="row" style="justify-content:center"><button class="btn btn-outline" data-act="resetFilters">Reset filters</button>${btn('Contact MEA', '/contact', 'btn-primary')}</div>` })}
+      <div class="results-head" id="results"><h2 style="margin:0;font-size:1.4rem">${plural(cards.count, 'course')} found</h2>${f.subject ? h`<div class="chips">${chip(subj(f.subject).name, 'chip-blue')}</div>` : ''}</div>
+      ${rows.length ? h`<div class="grid g3">${cards.html}</div>` : emptyState({ icon: 'search', title: 'No classes match those filters', text: 'Try a different year, subject or day, or reset the filters. If you cannot find what you need, contact us and we will help.', action: h`<div class="row" style="justify-content:center"><button class="btn btn-outline" data-act="resetFilters">Reset filters</button>${btn('Contact MEA', '/contact', 'btn-primary')}</div>` })}
     </div></section>
     <section class="sec soft"><div class="wrap"><div class="card row between" style="padding:26px"><div class="feat"><span class="ico c-yellow">${ic('help-circle')}</span><div><h3>Not sure which course is right for your child?</h3><p>Read our short guide, or tell us your child’s year and subject and we will suggest a class.</p></div></div><div class="row">${btn('Level guide', '/resources/choosing-the-right-level', 'btn-outline')}${btn('Contact MEA', '/contact', 'btn-primary')}</div></div></div></section>${stdCTA(u)}`
   };
