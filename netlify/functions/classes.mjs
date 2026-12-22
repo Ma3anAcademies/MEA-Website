@@ -4,6 +4,7 @@ import { listCourses } from "./_lib/courses.mjs";
 import { listTeachers } from "./_lib/teachers.mjs";
 import { listEnrolments, adminEnrol, setEnrolmentStatus, setEnrolmentFlags } from "./_lib/enrolments.mjs";
 import { getTeacher } from "./_lib/teachers.mjs";
+import { listChildren } from "./_lib/children.mjs";
 import { getCourse } from "./_lib/courses.mjs";
 import { notifyClassParents } from "./_lib/notifications.mjs";
 import { sendNotice } from "./_lib/email.mjs";
@@ -34,11 +35,21 @@ const fromMin = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${St
 const isO2O = (cls, courses) => cls.kind === "o2o" || (() => { const co = courses.find((c) => c.id === cls.courseId); return !!(co && !co.active && /^One-to-one/.test(co.title || "")); })();
 
 export default async (req) => {
-  if (req.method === "GET") {
-    const classes = await listClasses();
-    return json({ classes });
-  }
   const payload = readToken(req);
+  if (req.method === "GET") {
+    // The class list is public (it's the timetable), but a lesson's joining link is not: only
+    // admin, the class's own teacher and families with a child attending it are given it.
+    const classes = await listClasses();
+    if (payload && payload.role === "admin") return json({ classes });
+    let mine = () => false;
+    if (payload && payload.role === "teacher") mine = (c) => c.teacherId === payload.id;
+    else if (payload && payload.role === "parent") {
+      const [kids, enrolments] = await Promise.all([listChildren(payload.id), listEnrolments()]);
+      const ids = new Set(kids.map((k) => k.id)), attending = new Set(enrolments.filter((e) => e.status === "Active" && ids.has(e.childId)).map((e) => e.classId));
+      mine = (c) => attending.has(c.id);
+    }
+    return json({ classes: classes.map((c) => (mine(c) ? c : { ...c, meetingUrl: "" })) });
+  }
   const isStaff = payload && (payload.role === "admin" || payload.role === "teacher");
   if (!isStaff) return err(401, "Sign in required.");
 

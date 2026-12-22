@@ -483,6 +483,30 @@ Actions.cancelEnrolYes = async t => {
 };
 
 /* ---------------- Timetable ---------------- */
+/* Add to my calendar (parents and teachers): a private link that Outlook, Google Calendar or
+   Apple Calendar follows, so lessons and changes appear there (netlify/functions/calendar.mjs). */
+Actions.calOpen = async (t, e, reset) => {
+  if (!LIVE_BACKEND) { toast('Available on the live site.'); return; }
+  const r = await api('calendar', { method: 'POST', body: { reset: reset === true } });
+  if (!r.ok) { toast((r.data && r.data.error) || 'Could not get your calendar link — please try again.'); return; }
+  const link = r.data.link, enc = encodeURIComponent(link), web = link.replace(/^https?:/, 'webcal:'), teacher = me().role === 'teacher';
+  const opt = (href, name, note) => h`<a class="btn btn-outline btn-block" href="${href}" ${href.startsWith('https') ? raw('target="_blank" rel="noopener noreferrer"') : ''}>${ic('calendar')}${name}</a><p class="small muted" style="margin:4px 0 12px">${note}</p>`;
+  openModal({ title: 'Add to my calendar', body: h`<p style="margin-top:0">${teacher ? 'Your lessons' : 'All your children’s lessons'} will appear in your calendar and update by themselves when something changes.</p>
+    ${opt(`https://outlook.live.com/calendar/0/addfromweb?url=${enc}&name=MEA%20lessons`, 'Outlook (personal)', 'For Outlook.com, Hotmail and Live accounts.')}
+    ${opt(`https://outlook.office.com/calendar/0/addfromweb?url=${enc}&name=MEA%20lessons`, 'Outlook (work or school)', 'For Microsoft 365 accounts.')}
+    ${opt(`https://calendar.google.com/calendar/render?cid=${encodeURIComponent(web)}`, 'Google Calendar', 'Best done on a computer.')}
+    ${opt(web, 'Apple Calendar', 'Opens on iPhone, iPad and Mac.')}
+    <label class="field"><span class="lbl">Or copy your link into any calendar app</span><input class="inp" id="cal_link" readonly value="${link}"></label>
+    <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary btn-sm" data-act="calCopy">Copy link</button><a class="btn btn-ghost btn-sm" href="${link}&amp;download=1" download="mea-lessons.ics">${ic('download')}Download a file instead</a></div>
+    <p class="small muted" style="margin-top:12px">Calendar apps check for changes every few hours, and some take up to a day, so check the website for last-minute changes. A downloaded file doesn’t update.</p>
+    <p class="small muted mb0">Keep this link private: anyone who has it can see ${teacher ? 'your lesson times' : 'your children’s first names and lesson times'}. <button type="button" class="link-btn" data-act="calReset">Get a new link</button> (the old one stops working).</p>` });
+};
+Actions.calReset = async t => { await Actions.calOpen(t, null, true); toast('New link made. The old one no longer works.'); };
+Actions.calCopy = () => {
+  const i = $('#cal_link'); i.select();
+  const ok = () => toast('Link copied.'), fail = () => toast('Press Ctrl+C (or hold and choose Copy) to copy the link.');
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(i.value).then(ok, fail); else fail();
+};
 R('/my-mea/timetable', (p, q, u) => {
   const sel = kidSel(u, true), today = todayISO();
   if (!UI.ttWeek) UI.ttWeek = mondayOf(today); if (!UI.ttView) UI.ttView = window.innerWidth < 800 ? 'list' : 'week';
@@ -497,7 +521,7 @@ R('/my-mea/timetable', (p, q, u) => {
   return {
     title: 'Timetable', shell: 'parent', ptitle: 'Timetable', picon: 'calendar', psub: 'View all your children’s class schedule in one place', body: h`
     <div class="toolbar">${kidPicker(u, true)}<div class="field"><span class="lbl">View</span><div class="seg" role="group" aria-label="View"><button type="button" data-act="ttView" data-v="week" aria-pressed="${UI.ttView === 'week'}">${ic('calendar')}Week</button><button type="button" data-act="ttView" data-v="list" aria-pressed="${UI.ttView === 'list'}">${ic('list')}List</button></div></div>
-      <div class="field"><span class="lbl">Week</span><div class="row" style="gap:6px"><button class="btn btn-outline btn-sm" data-act="ttWeek" data-d="-7" aria-label="Previous week">${ic('chevron-left')}</button><strong style="min-width:150px;text-align:center">${fmtDate(mon, 'dm')} – ${fmtDate(sun, 'dmy')}</strong><button class="btn btn-outline btn-sm" data-act="ttWeek" data-d="7" aria-label="Next week">${ic('chevron-right')}</button><button class="btn btn-primary btn-sm" data-act="ttGoto" data-d="${today}">Today</button></div></div></div>
+      <div class="field"><span class="lbl">Week</span><div class="row" style="gap:6px"><button class="btn btn-outline btn-sm" data-act="ttWeek" data-d="-7" aria-label="Previous week">${ic('chevron-left')}</button><strong style="min-width:150px;text-align:center">${fmtDate(mon, 'dm')} – ${fmtDate(sun, 'dmy')}</strong><button class="btn btn-outline btn-sm" data-act="ttWeek" data-d="7" aria-label="Next week">${ic('chevron-right')}</button><button class="btn btn-primary btn-sm" data-act="ttGoto" data-d="${today}">Today</button></div></div><div class="field"><span class="lbl">Outlook, Google, Apple</span><button type="button" class="btn btn-outline btn-sm" data-act="calOpen">${ic('calendar')}Add to my calendar</button></div></div>
     <div class="cols-2" style="grid-template-columns:minmax(0,1fr) 280px"><div><div style="overflow-x:auto">${main}</div><p class="small muted" style="margin-top:12px">${ic('info')} All times are UK time. Classes are online unless stated otherwise. Each class shows the child’s name.</p></div>
       <aside class="stack"><div class="panel"><h2 style="font-size:1rem">Calendar</h2>${cal}</div>${legend.length ? h`<div class="panel"><h2 style="font-size:1rem">Legend</h2><div class="legend" style="flex-direction:column;gap:6px">${legend.map(g => h`<span><i class="dot-${g}"></i>${GRP_LABEL[g]}</span>`)}</div></div>` : ''}<div class="panel" style="background:var(--yellow-50)"><h3 style="font-size:1rem">Need to change a class?</h3><p class="small muted">Contact our support team and we’ll be happy to help.</p><a class="btn btn-outline btn-sm" href="#/my-mea/support?topic=timetable">Contact Support</a></div></aside></div>`
   };
